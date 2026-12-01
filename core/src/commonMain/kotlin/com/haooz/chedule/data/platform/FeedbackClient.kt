@@ -14,7 +14,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * 应用内反馈与开发进度的数据层。
  *
- * 与 [StatsReporter] 同包同风格：明文 HTTP + [HttpService]，**不要换 Ktor**
+ * 与 [StatsReporter] 同包同风格：HTTP 封装走 [HttpService]，**不要换 Ktor**
  * （会把 coroutines 顶到 1.10+，影响提醒/闹钟/小组件）。
  *
  * 身份只有匿名 `device_id`（与统计上报同一个 ID）+ 用户自填的邮箱：
@@ -25,12 +25,15 @@ import kotlinx.serialization.json.JsonObject
 object FeedbackClient {
 
     private const val TAG = "FeedbackClient"
-    private const val BASE_URL = "http://182.92.193.223:3000/api/feedback"
+    private const val BASE_URL = ApiEndpoints.FEEDBACK
 
     /** 与服务端 `FEEDBACK_MAX_*` 保持一致 */
     const val MAX_TITLE_LENGTH = 80
     const val MAX_CONTENT_LENGTH = 2000
     const val MAX_EMAIL_LENGTH = 120
+
+    /** 开发进度分页大小：首屏 10 条，触底继续追加 */
+    const val ROADMAP_PAGE_SIZE = 10
 
     /** 可替换（`internal var`）以便测试注入 FakeHttpService */
     internal var http: HttpService = createHttpService(
@@ -130,14 +133,25 @@ object FeedbackClient {
         }
     }
 
-    /** 公开的开发进度列表（App 只读） */
-    suspend fun fetchRoadmap(): Result<List<RoadmapRecord>> = withContext(ioDispatcher) {
+    /** 公开的开发进度列表（App 只读，分页） */
+    suspend fun fetchRoadmap(
+        offset: Int = 0,
+        limit: Int = ROADMAP_PAGE_SIZE,
+        kind: FeedbackKind? = null,
+    ): Result<RoadmapPage> = withContext(ioDispatcher) {
         runCatching {
             NexioLog.i(TAG, "查询开发进度")
-            val resp = http.get("$BASE_URL/roadmap")
+            val url = buildString {
+                append(BASE_URL).append("/roadmap?limit=").append(limit).append("&offset=").append(offset)
+                if (kind != null) append("&type=").append(kind.wire)
+            }
+            val resp = http.get(url)
             val json = parseOrThrow(resp)
             val records = json.optJsonArray("records") ?: JsonArray(emptyList())
-            records.mapNotNull { it.asObjectOrNull()?.toRoadmapRecord() }
+            RoadmapPage(
+                records = records.mapNotNull { it.asObjectOrNull()?.toRoadmapRecord() },
+                hasMore = json.optBoolean("has_more", false),
+            )
         }
     }
 
@@ -242,6 +256,12 @@ data class RoadmapRecord(
     val statusNote: String,
     val version: String,
     val updatedAt: String,
+)
+
+/** 开发进度分页结果；[hasMore] 为 false 表示已拉完 */
+data class RoadmapPage(
+    val records: List<RoadmapRecord>,
+    val hasMore: Boolean = false,
 )
 
 // ---- 内部小工具 ----

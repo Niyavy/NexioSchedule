@@ -3,7 +3,6 @@ package com.haooz.chedule.ui.basic
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -45,7 +44,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.haooz.chedule.ui.components.GlassDragStretchRatio
 import com.haooz.chedule.ui.components.GlassDragTranslationDamping
-import com.haooz.chedule.ui.effects.liquidglass.InteractiveHighlight
+import com.haooz.nexioui.interaction.InteractiveHighlight
+import com.haooz.softglass.GlassEnvironment
 import com.haooz.softglass.glass.SOFT_GLASS_LIVE_SHADER
 import com.haooz.chedule.ui.glass.ScheduleSoftGlassStyle
 import com.haooz.softglass.glass.applySoftGlass
@@ -56,15 +56,15 @@ import com.haooz.softglass.backdrop.effects.blur
 import com.haooz.softglass.backdrop.effects.runtimeShaderEffect
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.interactive.DragSelectAxis
-import top.yukonga.miuix.kmp.interactive.DropdownMaskMode
-import top.yukonga.miuix.kmp.interactive.DropdownPanelDragSelectState
-import top.yukonga.miuix.kmp.interactive.computeDragTransform
-import top.yukonga.miuix.kmp.interactive.dropdownPanelDragSelect
-import top.yukonga.miuix.kmp.interactive.dropdownPanelEntry
-import top.yukonga.miuix.kmp.interactive.dropdownPanelSlidingMask
-import top.yukonga.miuix.kmp.internal.drawBlurredPathShadow
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.haooz.nexioui.dropdown.DragSelectAxis
+import com.haooz.nexioui.dropdown.DropdownMaskMode
+import com.haooz.nexioui.dropdown.DropdownPanelDragSelectState
+import com.haooz.nexioui.dropdown.computeDragTransform
+import com.haooz.nexioui.dropdown.dropdownPanelDragSelect
+import com.haooz.nexioui.dropdown.dropdownPanelEntry
+import com.haooz.nexioui.dropdown.dropdownPanelSlidingMask
+import com.haooz.nexioui.internal.drawBlurredPathShadow
+import com.haooz.nexioui.theme.NexioTheme
 
 private val MenuEnterEasing = CubicBezierEasing(0.3f, 1.25f, 0.32f, 1f)
 private val MenuExitEasing = CubicBezierEasing(0.3f, 1f, 0.3f, 1f)
@@ -99,7 +99,7 @@ fun ShortcutMenu(
     val containerWidthPx = windowInfo.containerSize.width
 
     val containerColor =
-        if (MiuixTheme.isDynamicColor) MiuixTheme.colorScheme.surfaceContainer
+        if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainer
             .copy(alpha = com.haooz.chedule.ui.utils.AppMaterialSettings.solidSurfaceAlpha(if (isLightTheme) 0.6f else 0.54f))
         else if (isLightTheme) Color(0xFFFFFFFF)
             .copy(com.haooz.chedule.ui.utils.AppMaterialSettings.solidSurfaceAlpha(0.6f))
@@ -153,20 +153,15 @@ fun ShortcutMenu(
             maskMode = DropdownMaskMode.Sliding,
         )
     }
-    // 点按高光与形变共用一个实例：gestureModifier 驱动，modifier 画光，
-    // pressProgress / offset 喂给 computeDragTransform 做按压缩放与跟手位移
     val dragScope = rememberCoroutineScope()
     val interactiveHighlight = remember(dragScope) {
         InteractiveHighlight(
             animationScope = dragScope,
-            radiusScale = { 0.5f / 1.5f },
-            radiusBaseDp = 150.dp,
-            fixedRadius = true,
+            isDark = { GlassEnvironment.isDark },
         )
     }
 
     // 默认向右展开；可见右边缘超出屏幕安全边距时向左平移，右边缘对齐卡片右边缘
-    // 菜单 layout 宽含左右 ShortcutMenuShadowPadding，可见右边缘 = menuPositionX + menuWidth - ShortcutMenuShadowPadding
     var menuPositionX by remember { mutableStateOf(0f) }
     var menuWidth by remember { mutableStateOf(0) }
     val safetyPaddingPx = with(density) { 4.dp.toPx() }
@@ -280,7 +275,7 @@ fun ShortcutMenu(
                     fraction = { 1f },
                     hapticFeedback = hapticFeedback,
                 )
-                // 按压/拖动位移源：纯视觉观察者，不消费事件（与下拉菜单同一挂法）；
+                // 按压/拖动位移源：纯视觉观察者，不消费事件
                 // 光跟手、位移喂给上面的 computeDragTransform 做形变
                 .then(interactiveHighlight.gestureModifier)
                 .drawBackdrop(
@@ -346,7 +341,7 @@ fun ShortcutMenu(
                         Icon(
                             imageVector = item.icon,
                             contentDescription = item.label,
-                            tint = MiuixTheme.colorScheme.onSurface,
+                            tint = NexioTheme.colorScheme.onSurface,
                             modifier = Modifier.size(item.iconSize)
                         )
                     }

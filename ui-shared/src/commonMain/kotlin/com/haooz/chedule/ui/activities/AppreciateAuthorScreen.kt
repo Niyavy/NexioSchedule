@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,6 +46,9 @@ import com.haooz.chedule.data.platform.AppreciationFetcher
 import com.haooz.chedule.data.platform.AppreciationItem
 import com.haooz.chedule.i18n.AboutStr
 import com.haooz.chedule.i18n.CommonStr
+import com.haooz.chedule.ui.components.LoadMoreFooter
+import com.haooz.chedule.ui.components.awaitLoadMoreMinVisible
+import com.haooz.chedule.ui.components.markLoadMoreStart
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text as Text
 import com.haooz.chedule.ui.utils.isAppDarkTheme
@@ -57,19 +59,18 @@ import com.haooz.softglass.shape.ContinuousCapsule
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.layout.CollapsibleTopAppBarDefaults
-import top.yukonga.miuix.kmp.layout.SharedScrollBehavior
-import top.yukonga.miuix.kmp.layout.collapsibleTopInset
-import top.yukonga.miuix.kmp.layout.isTabletWidth
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import com.haooz.nexioui.card.Card
+import com.haooz.nexioui.progressindicator.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import com.haooz.nexioui.scaffold.Scaffold
+import com.haooz.nexioui.smalltitle.SmallTitle
+import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
+import com.haooz.nexioui.topappbar.SharedScrollBehavior
+import com.haooz.nexioui.topappbar.collapsibleTopInset
+import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 
 /** 捐赠页主色：暖金，只用于名次与点缀，不铺大面积背景 */
 private val WarmGold = Color(0xFFE8C26A)
@@ -111,6 +112,7 @@ fun AppreciateAuthorScreen(
     suspend fun loadMore() {
         if (loadingMore || !hasMore || loadMoreFailed) return
         loadingMore = true
+        val startedAt = markLoadMoreStart()
         val page = AppreciationFetcher.fetch(offset = donations.size)
         if (page.failed) {
             loadMoreFailed = true
@@ -118,6 +120,8 @@ fun AppreciateAuthorScreen(
             donations = donations + page.items
             hasMore = page.hasMore
         }
+        // 数据先落到列表，圆环随后补足最短展示时长再收起
+        awaitLoadMoreMinVisible(startedAt)
         loadingMore = false
     }
 
@@ -239,7 +243,7 @@ private fun SectionHeader(title: String, trailing: String) {
             Text(
                 text = trailing,
                 fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                color = NexioTheme.colorScheme.onSurfaceVariantActions,
                 modifier = Modifier.padding(end = 12.dp)
             )
         }
@@ -315,7 +319,7 @@ private fun HeroCopy(textAlign: TextAlign, modifier: Modifier = Modifier) {
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold,
             lineHeight = 24.sp,
-            color = MiuixTheme.colorScheme.onSurface,
+            color = NexioTheme.colorScheme.onSurface,
             textAlign = textAlign,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -324,7 +328,7 @@ private fun HeroCopy(textAlign: TextAlign, modifier: Modifier = Modifier) {
             text = AboutStr.donateHeroSubtitle(),
             fontSize = 14.sp,
             lineHeight = 21.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            color = NexioTheme.colorScheme.onSurfaceVariantActions,
             textAlign = textAlign,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -361,7 +365,7 @@ private fun DonationQrBlock(size: Dp) {
             text = AboutStr.donateScanAction(),
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = MiuixTheme.colorScheme.onSurface,
+            color = NexioTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(4.dp))
@@ -369,7 +373,7 @@ private fun DonationQrBlock(size: Dp) {
             text = AboutStr.donateScanHint(),
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            color = NexioTheme.colorScheme.onSurfaceVariantActions,
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 250.dp),
         )
@@ -520,7 +524,7 @@ private fun PodiumSlot(
                 modifier = Modifier
                     .size(avatarSize)
                     .clip(ContinuousCapsule())
-                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                    .background(NexioTheme.colorScheme.surfaceContainerHigh)
                     .border(
                         width = if (champion) 2.dp else 1.5.dp,
                         color = accent,
@@ -540,7 +544,7 @@ private fun PodiumSlot(
             text = item?.let { donorName(it.nickname) } ?: AboutStr.supportOpenSlot(),
             fontSize = if (champion) 13.5.sp else 12.5.sp,
             fontWeight = if (champion) FontWeight.SemiBold else FontWeight.Medium,
-            color = MiuixTheme.colorScheme.onSurface.copy(
+            color = NexioTheme.colorScheme.onSurface.copy(
                 alpha = if (item == null) 0.35f else 1f
             ),
             maxLines = 2,
@@ -629,33 +633,38 @@ private fun RecentSupportSection(
             title = AboutStr.recentSupport(),
             trailing = AboutStr.supportUpdated(),
         )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            insideMargin = PaddingValues(0.dp)
-        ) {
-            when {
-                loadState == DonationLoadState.Loading -> DonationPlaceholder(
-                    text = CommonStr.loading(),
-                    showProgress = true,
-                )
-                loadState == DonationLoadState.Failed -> DonationPlaceholder(
-                    text = AboutStr.donationLoadFailed(),
-                    onRetry = onRetry,
-                )
-                donations.isEmpty() -> DonationPlaceholder(
-                    text = AboutStr.donationEmpty(),
-                )
-                else -> Column(modifier = Modifier.fillMaxWidth()) {
-                    donations.forEachIndexed { index, item ->
-                        SupporterRow(item = item)
-                        if (index < donations.lastIndex) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 68.dp, end = 16.dp)
-                                    .height(0.5.dp)
-                                    .background(MiuixTheme.colorScheme.surfaceVariant)
-                            )
+        if (loadState == DonationLoadState.Failed) {
+            // 失败重试卡片与反馈进度页保持同一套占位样式
+            FeedbackPlaceholder(
+                text = AboutStr.donationLoadFailed(),
+                actionText = CommonStr.retry(),
+                onAction = onRetry,
+            )
+        } else {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                insideMargin = PaddingValues(0.dp)
+            ) {
+                when {
+                    loadState == DonationLoadState.Loading -> DonationPlaceholder(
+                        text = CommonStr.loading(),
+                        showProgress = true,
+                    )
+                    donations.isEmpty() -> DonationPlaceholder(
+                        text = AboutStr.donationEmpty(),
+                    )
+                    else -> Column(modifier = Modifier.fillMaxWidth()) {
+                        donations.forEachIndexed { index, item ->
+                            SupporterRow(item = item)
+                            if (index < donations.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 68.dp, end = 16.dp)
+                                        .height(0.5.dp)
+                                        .background(NexioTheme.colorScheme.surfaceVariant)
+                                )
+                            }
                         }
                     }
                 }
@@ -676,7 +685,7 @@ private fun SupporterRow(item: AppreciationItem) {
             modifier = Modifier
                 .size(40.dp)
                 .clip(ContinuousCapsule())
-                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.13f)),
+                .background(NexioTheme.colorScheme.primary.copy(alpha = 0.13f)),
             contentAlignment = Alignment.Center
         ) {
             if (isAnonymousNickname(item.nickname)) {
@@ -693,7 +702,7 @@ private fun SupporterRow(item: AppreciationItem) {
                     text = donorInitial(item.nickname),
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.primary
+                    color = NexioTheme.colorScheme.primary
                 )
             }
         }
@@ -707,7 +716,7 @@ private fun SupporterRow(item: AppreciationItem) {
                 text = donorName(item.nickname),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.onSurface,
+                color = NexioTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -717,7 +726,7 @@ private fun SupporterRow(item: AppreciationItem) {
                     text = item.remark,
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    color = NexioTheme.colorScheme.onSurfaceVariantActions,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -732,7 +741,7 @@ private fun SupporterRow(item: AppreciationItem) {
                 text = item.amount,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.primary,
+                color = NexioTheme.colorScheme.primary,
                 maxLines = 1,
                 textAlign = TextAlign.End,
             )
@@ -741,7 +750,7 @@ private fun SupporterRow(item: AppreciationItem) {
                 Text(
                     text = item.time,
                     fontSize = 11.5.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    color = NexioTheme.colorScheme.onSurfaceVariantActions,
                     textAlign = TextAlign.End,
                 )
             }
@@ -749,12 +758,11 @@ private fun SupporterRow(item: AppreciationItem) {
     }
 }
 
-/** 名单占位：加载中 / 失败重试 / 暂无记录 */
+/** 名单占位：加载中 / 暂无记录 */
 @Composable
 private fun DonationPlaceholder(
     text: String,
     showProgress: Boolean = false,
-    onRetry: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -764,7 +772,7 @@ private fun DonationPlaceholder(
     ) {
         if (showProgress) {
             CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
+                size = 18.dp,
                 strokeWidth = 2.dp,
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -772,48 +780,9 @@ private fun DonationPlaceholder(
         Text(
             text = text,
             fontSize = 12.5.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            color = NexioTheme.colorScheme.onSurfaceVariantActions,
             textAlign = TextAlign.Center,
         )
-        if (onRetry != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            TextButton(
-                text = CommonStr.retry(),
-                onClick = onRetry,
-                modifier = Modifier.width(160.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun LoadMoreFooter(loading: Boolean, failed: Boolean, onRetry: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (loading && !failed) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = CommonStr.loading(),
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                )
-            }
-        } else {
-            TextButton(
-                text = CommonStr.retry(),
-                onClick = onRetry,
-                modifier = Modifier.width(160.dp),
-            )
-        }
     }
 }
 
@@ -842,7 +811,7 @@ private fun DonorAvatar(item: AppreciationItem, size: Dp) {
         modifier = Modifier
             .size(size)
             .clip(ContinuousCapsule())
-            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            .background(NexioTheme.colorScheme.primary.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center
     ) {
         if (isAnonymousNickname(item.nickname)) {
@@ -859,7 +828,7 @@ private fun DonorAvatar(item: AppreciationItem, size: Dp) {
                 text = donorInitial(item.nickname),
                 fontSize = (size.value * 0.36f).sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.primary
+                color = NexioTheme.colorScheme.primary
             )
         }
     }

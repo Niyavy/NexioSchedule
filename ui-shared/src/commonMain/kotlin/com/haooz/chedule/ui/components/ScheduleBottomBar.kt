@@ -13,23 +13,29 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.haooz.chedule.i18n.ChromeStr
 import com.haooz.chedule.i18n.CommonStr
+import com.haooz.nexioui.bottombar.BottomBar
+import com.haooz.nexioui.bottombar.BottomBarAction
+import com.haooz.nexioui.bottombar.BottomBarItem
+import com.haooz.nexioui.iconbutton.IconButton
 import com.haooz.chedule.ui.components.text.material.Text
+import com.haooz.chedule.ui.utils.AppMaterialSettings
 import com.haooz.chedule.ui.utils.NativeBottomBarHost
 import com.haooz.chedule.ui.utils.NativeBottomBarState
 import com.haooz.chedule.ui.utils.argbValue
 import com.haooz.chedule.ui.utils.bottomFloatingPadding
 import com.haooz.softglass.backdrop.GlassBackdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Album
-import top.yukonga.miuix.kmp.icon.extended.Months
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.haooz.nexioui.icon.NexioIcons
+import com.haooz.nexioui.icon.extended.Album
+import com.haooz.nexioui.icon.extended.Months
+import com.haooz.nexioui.icon.extended.Settings
+import com.haooz.nexioui.theme.NexioTheme
 
 /** 圆钮直径，与胶囊同高 */
 private val BOTTOM_BAR_CIRCLE = 56.dp
@@ -48,7 +54,7 @@ fun scheduleBottomBarHeight(): Dp = BOTTOM_BAR_CIRCLE + bottomFloatingPadding()
  * 手机端底部导航。平板导航由 MainActivity 叠层 [LiquidNavigationRail] 绘制，此处直接返回，
  * 避免 Scaffold bottomBar 的 fillMaxSize 挡住内容滚动。
  *
- * tab 胶囊与右侧圆按钮是两块独立玻璃（见 [LiquidBottomTabs] 的 trailing），中间只有间距、不再融合。
+ * tab 胶囊与右侧圆按钮由 [BottomBar] 绘制，两块独立玻璃，中间只有间距、不再融合。
  * 宿主接管底部导航（鸿蒙 ArkUI）时这里根本不会被组合，语义发布见 [PublishNativeBottomBar]。
  */
 @Composable
@@ -68,19 +74,13 @@ fun ScheduleBottomBar(
 
     if (liquidGlassBackdrop == null) return
 
-    val iconTint = MiuixTheme.colorScheme.onSurfaceContainer.copy(alpha = 0.8f)
+    val iconTint = NexioTheme.colorScheme.onSurfaceContainer.copy(alpha = 0.8f)
 
     val tabsWidthFraction = TAB_WIDTH_FRACTION * tabCount
 
     val openSettings = remember(onOpenSettings) { onOpenSettings }
-    val trailing = remember(openSettings) {
-        LiquidBottomTrailing(
-            icon = MiuixIcons.Settings,
-            contentDescription = CommonStr.settings(),
-            onClick = { openSettings() },
-            gap = BOTTOM_BAR_GAP,
-        )
-    }
+    // 液态玻璃档整条换成参考库的底栏（原库没有右侧圆钮，设置按钮单独用一颗玻璃圆按钮）
+    val liquidTier = AppMaterialSettings.isLiquidTier()
 
     BoxWithConstraints(
         modifier = Modifier
@@ -94,48 +94,97 @@ fun ScheduleBottomBar(
         val nodeWidth = visibleWidth
         val nodeLeft = (maxWidth - visibleWidth) / 2
 
-        LiquidBottomTabs(
-            selectedTabIndex = { selectedTab },
-            onTabSelected = onTabSelected,
-            backdrop = liquidGlassBackdrop,
-            tabsCount = tabCount,
-            containerHeight = BOTTOM_BAR_CIRCLE,
-            trailing = trailing,
-            modifier = Modifier
-                .offset(x = nodeLeft)
-                .width(nodeWidth)
-                .height(BOTTOM_BAR_CIRCLE),
-        ) {
-            if (isShiftMode) {
-                LiquidBottomTab() {
-                    Image(
-                        modifier = Modifier.size(24.dp),
-                        imageVector = MiuixIcons.Months,
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(iconTint)
-                    )
-                    Text(ChromeStr.shiftSchedule(), fontSize = 11.sp, color = iconTint)
-                }
-            } else {
-                LiquidBottomTab() {
-                    Image(
-                        modifier = Modifier.size(24.dp),
-                        imageVector = MiuixIcons.Album,
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(iconTint)
-                    )
-                    Text(CommonStr.today(), fontSize = 11.sp, color = iconTint)
-                }
-                LiquidBottomTab() {
-                    Image(
-                        modifier = Modifier.size(24.dp),
-                        imageVector = MiuixIcons.Months,
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(iconTint)
-                    )
-                    Text(ChromeStr.schedule(), fontSize = 11.sp, color = iconTint)
+        if (liquidTier) {
+            LiquidGlassBottomBar(
+                selectedTabIndex = { selectedTab },
+                onTabSelected = onTabSelected,
+                backdrop = liquidGlassBackdrop,
+                tabsCount = tabCount,
+                barHeight = BOTTOM_BAR_CIRCLE,
+                sliderHeight = BOTTOM_BAR_CIRCLE - 8.dp,
+                modifier = Modifier
+                    .offset(x = nodeLeft)
+                    .width(pillWidth)
+                    .height(BOTTOM_BAR_CIRCLE)
+                    // 左侧胶囊压在设置圆钮之上：两块玻璃靠近时，胶囊的边缘与阴影不被圆钮盖住
+                    .zIndex(1f),
+            ) {
+                if (isShiftMode) {
+                    LiquidGlassBottomTab(onClick = { onTabSelected(0) }) {
+                        Image(
+                            modifier = Modifier.size(24.dp),
+                            imageVector = NexioIcons.Months,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(iconTint)
+                        )
+                        Text(ChromeStr.shiftSchedule(), fontSize = 11.sp, color = iconTint)
+                    }
+                } else {
+                    LiquidGlassBottomTab(onClick = { onTabSelected(0) }) {
+                        Image(
+                            modifier = Modifier.size(24.dp),
+                            imageVector = NexioIcons.Album,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(iconTint)
+                        )
+                        Text(CommonStr.today(), fontSize = 11.sp, color = iconTint)
+                    }
+                    LiquidGlassBottomTab(onClick = { onTabSelected(1) }) {
+                        Image(
+                            modifier = Modifier.size(24.dp),
+                            imageVector = NexioIcons.Months,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(iconTint)
+                        )
+                        Text(ChromeStr.schedule(), fontSize = 11.sp, color = iconTint)
+                    }
                 }
             }
+            IconButton(
+                onClick = openSettings,
+                backdrop = liquidGlassBackdrop,
+                icon = NexioIcons.Settings,
+                contentDescription = CommonStr.settings(),
+                modifier = Modifier
+                    .offset(x = nodeLeft + pillWidth + BOTTOM_BAR_GAP)
+                    .size(BOTTOM_BAR_CIRCLE),
+                buttonHeight = BOTTOM_BAR_CIRCLE,
+                iconSize = 28.dp,
+                iconTint = iconTint,
+            )
+        } else {
+            val items = if (isShiftMode) {
+                listOf(
+                    BottomBarItem(
+                        icon = NexioIcons.Months,
+                        label = ChromeStr.shiftSchedule(),
+                    ),
+                )
+            } else {
+                listOf(
+                    BottomBarItem(
+                        icon = NexioIcons.Album,
+                        label = CommonStr.today(),
+                    ),
+                    BottomBarItem(
+                        icon = NexioIcons.Months,
+                        label = ChromeStr.schedule(),
+                    ),
+                )
+            }
+            BottomBar(
+                items = items,
+                selectedIndex = selectedTab,
+                onSelect = onTabSelected,
+                backdrop = liquidGlassBackdrop,
+                modifier = Modifier.fillMaxWidth(),
+                height = BOTTOM_BAR_CIRCLE,
+                action = BottomBarAction(
+                    icon = NexioIcons.Settings,
+                    contentDescription = CommonStr.settings(),
+                    onClick = openSettings,
+                ),
+            )
         }
     }
 }
@@ -174,8 +223,8 @@ internal fun PublishNativeBottomBar(
         } else {
             listOf(CommonStr.today(), ChromeStr.schedule())
         },
-        onSurfaceArgb = MiuixTheme.colorScheme.onSurface.argbValue(),
-        accentArgb = MiuixTheme.colorScheme.primary.argbValue(),
+        onSurfaceArgb = NexioTheme.colorScheme.onSurface.argbValue(),
+        accentArgb = NexioTheme.colorScheme.primary.argbValue(),
         heightDp = BOTTOM_BAR_CIRCLE.value,
     )
     SideEffect {

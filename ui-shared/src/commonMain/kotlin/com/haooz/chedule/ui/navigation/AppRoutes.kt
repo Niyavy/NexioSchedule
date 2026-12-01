@@ -7,12 +7,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -95,8 +93,15 @@ import com.haooz.chedule.i18n.ChromeStr
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.FeedbackStr
 import com.haooz.chedule.i18n.HolidayStr
+import com.haooz.chedule.i18n.ImportStr
+import com.haooz.chedule.i18n.McpStr
+import com.haooz.chedule.i18n.SettingsStr
 import com.haooz.chedule.i18n.WeatherStr
 import com.haooz.chedule.ui.activities.AboutScreen
+import com.haooz.chedule.ui.activities.eduimport.AiEduImportScreen
+import com.haooz.chedule.ui.activities.eduimport.AiEduUrlEntryScreen
+import com.haooz.chedule.ui.activities.eduimport.AiEduImportHistoryScreen
+import com.haooz.chedule.ui.activities.eduimport.AiEduPreviewScreen
 import com.haooz.chedule.ui.activities.AiImportScreen
 import com.haooz.chedule.ui.activities.AppreciateAuthorScreen
 import com.haooz.chedule.ui.activities.BackupAndMigrationScreen
@@ -108,8 +113,8 @@ import com.haooz.chedule.ui.activities.CommunicationScreen
 import com.haooz.chedule.ui.activities.CourseManageScreen
 import com.haooz.chedule.ui.activities.CourseReminderScreen
 import com.haooz.chedule.ui.activities.CourseTimeSettingsScreen
-import com.haooz.chedule.ui.activities.EduImportUpdater
-import com.haooz.chedule.ui.activities.EducationalImportScreen
+import com.haooz.chedule.ui.activities.eduimport.EduImportUpdater
+import com.haooz.chedule.ui.activities.eduimport.EducationalImportScreen
 import com.haooz.chedule.ui.activities.FeedbackHistoryScreen
 import com.haooz.chedule.ui.activities.FeedbackRoadmapScreen
 import com.haooz.chedule.ui.activities.FeedbackScreen
@@ -127,7 +132,7 @@ import com.haooz.chedule.ui.activities.UpdatePreferencesScreen
 import com.haooz.chedule.ui.activities.UpdateSettingsScreen
 import com.haooz.chedule.ui.activities.WebDavBottomActionState
 import com.haooz.chedule.ui.activities.WebDavSettingsScreen
-import com.haooz.chedule.ui.activities.WebImportScreen
+import com.haooz.chedule.ui.activities.eduimport.WebImportScreen
 import com.haooz.chedule.ui.activities.WidgetCustomizeOverlay
 import com.haooz.chedule.ui.activities.WidgetCustomizeRequest
 import com.haooz.chedule.ui.activities.WidgetIntroScreen
@@ -140,24 +145,28 @@ import com.haooz.chedule.ui.activities.weather.skyPhaseOrNow
 import com.haooz.chedule.ui.basic.LiquidGlassDropdownMenu
 import com.haooz.chedule.ui.basic.LiquidGlassDropdownMenuItem
 import com.haooz.chedule.ui.basic.LiquidGlassDropdownShadowPadding
-import com.haooz.chedule.ui.basic.LiquidGlassTextButton
-import com.haooz.chedule.ui.basic.LiquidTopBarButton
+import com.haooz.nexioui.textbutton.TextButton
+import com.haooz.nexioui.iconbutton.IconButton
 import com.haooz.chedule.ui.basic.ShortcutMenu
 import com.haooz.chedule.ui.basic.ShortcutMenuItem
-import com.haooz.chedule.ui.components.CapsuleSegmentedControl
+import com.haooz.nexioui.segmentedcontrol.SegmentedControl
 import com.haooz.chedule.ui.components.DocumentPageScaffold
 import com.haooz.chedule.ui.components.HorizontalPageSwitch
 import com.haooz.chedule.ui.components.rememberPageSwitchState
 import com.haooz.chedule.ui.components.text.material.Text as Text
-import com.haooz.chedule.ui.effects.motion.MORPH_BACKGROUND_SHRINK
-import com.haooz.chedule.ui.effects.motion.OobeCubicOutEasing
-import com.haooz.chedule.ui.effects.motion.OobeQuartOutEasing
+import com.haooz.nexioui.motion.MORPH_BACKGROUND_SHRINK
+import com.haooz.nexioui.motion.OobeCubicOutEasing
+import com.haooz.nexioui.motion.OobeQuartOutEasing
+import com.haooz.chedule.ui.screens.AiFeaturesScreen
 import com.haooz.chedule.ui.screens.CourseEditScreen
+import com.haooz.chedule.ui.screens.McpServiceScreen
 import com.haooz.chedule.ui.screens.ScheduleSettingsScreen
-import com.haooz.chedule.ui.screens.SettingsSearchHeader
+import com.haooz.chedule.ui.activities.setting.LocalTabletSettingsPaneChrome
+import com.haooz.chedule.ui.activities.setting.SettingsSearchHeader
 import com.haooz.chedule.ui.screens.TimeConfigEditScreen
-import com.haooz.chedule.ui.screens.rememberSettingsSearchState
-import com.haooz.chedule.ui.theme.rememberAppThemeController
+import com.haooz.chedule.ui.activities.setting.rememberSettingsSearchState
+import com.haooz.chedule.ui.theme.AppNexioTheme
+import com.haooz.chedule.ui.theme.rememberAppThemeColors
 import com.haooz.chedule.ui.utils.LocalForcedDarkTheme
 import com.haooz.chedule.ui.utils.LocalNativeDocumentChrome
 import com.haooz.chedule.ui.utils.MirroredSnapshotBackdrop
@@ -193,21 +202,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.icon.extended.Refresh
-import top.yukonga.miuix.kmp.icon.extended.Update
-import top.yukonga.miuix.kmp.layout.SharedScrollBehavior
-import top.yukonga.miuix.kmp.layout.isTabletWidth
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.NavigationBackHandlerFor
+import com.haooz.nexioui.progressindicator.CircularProgressIndicator
+import com.haooz.nexioui.button.FlatTextButton
+import com.haooz.nexioui.icon.NexioIcons
+import com.haooz.nexioui.icon.extended.Delete
+import com.haooz.nexioui.icon.extended.Edit
+import com.haooz.nexioui.icon.extended.More
+import com.haooz.nexioui.icon.extended.Ok
+import com.haooz.nexioui.icon.extended.Play
+import com.haooz.nexioui.icon.extended.Refresh
+import com.haooz.nexioui.icon.extended.Update
+import com.haooz.nexioui.topbarmaterial.LocalTopBarMaterial
+import com.haooz.nexioui.topappbar.SharedScrollBehavior
+import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.nexioui.overlaydialog.OverlayDialog
+
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.navigationback.NavigationBackHandlerFor
+import com.haooz.chedule.ui.utils.PredictiveBackAnimation
 
 /**
  * 路由宿主的跨平台部分：路由跳转、状态接线、Updater 订阅，平台能力一律参数注入。
@@ -250,7 +262,7 @@ private fun BoxScope.BottomActionButton(
     onClick: () -> Unit,
 ) {
     val horizontalPadding = if (isTabletWidth()) 20.dp else 16.dp
-    LiquidGlassTextButton(
+    TextButton(
         text = text,
         enabled = enabled,
         backdrop = backdrop,
@@ -295,7 +307,7 @@ private fun RefreshTopBarAction(
             )
         }
     } else {
-        LiquidTopBarButton(
+        IconButton(
             onClick = onClick,
             backdrop = backdrop,
             icon = icon,
@@ -330,7 +342,73 @@ fun EducationalImportRoute(
         onFinish = { router.popBack() },
         // 用路由自己的 router（不用 LocalAppRouter：iOS 原生文档页容器不 provide 它）
         onOpenWebImport = { router.navigate(AppRoute.WebImport) },
+        onOpenAiImport = { router.navigate(AppRoute.AiEduUrlEntry) },
     )
+}
+
+/**
+ * AI 教务导入路由：模型自己读页面 / 打接口 / 写适配脚本。
+ *
+ * 网页宿主与 [WebImportRoute] 同一个契约（[WebHost]），区别是没有现成适配脚本：
+ * 脚本由模型现场生成，执行前被沙箱接住，课程一律走本地预览确认。
+ */
+@Composable
+fun AiEduImportRoute(
+    router: AppRouter,
+    webHostFactory: @Composable (WebHostConfig, WebHostEvents) -> WebHost,
+) {
+    AiEduImportScreen(
+        webHostFactory = webHostFactory,
+        onBack = { router.popBack() },
+        onOpenPreview = { router.navigate(AppRoute.AiEduPreview) },
+    )
+}
+
+/**
+ * AI 教务导入第一步：输入教务网址（平板内嵌右栏，不走全屏）。
+ *
+ * 确定地址后经 `AiEduUrlHolder` 交给全屏的 [AiEduImportRoute]；
+ * 命中本地适配则走现成适配器导入页。
+ */
+@Composable
+fun AiEduUrlEntryRoute(router: AppRouter) {
+    AiEduUrlEntryScreen(
+        onBack = { router.popBack() },
+        onOpenHistory = { router.navigate(AppRoute.AiEduImportHistory) },
+        onOpenAdapterImport = { router.navigate(AppRoute.WebImport) },
+        onOpenWeb = { router.navigate(AppRoute.AiEduImport) },
+    )
+}
+
+/**
+ * AI 教务导入的课程预览：确认写入后，预览页与 AI 导入页一起收掉。
+ *
+ * 草稿没有参数通道，经 `AiEduPreviewHolder` 带进来（出栈时清空）。
+ */
+@Composable
+fun AiEduPreviewRoute(router: AppRouter) {
+    DocumentPageScaffold(
+        title = ImportStr.aiEduPreviewTitle(),
+        onBack = { router.popBack() },
+    ) { scrollBehavior, backdrop ->
+        AiEduPreviewScreen(
+            onImported = {
+                // 先退预览页，再退 AI 导入页
+                router.popBack()
+                router.popBack()
+            },
+            scrollBehavior = scrollBehavior,
+            liquidGlassBackdrop = backdrop,
+        )
+    }
+}
+
+/** AI 教务导入历史：AI 写过的每一版脚本。 */
+@Composable
+fun AiEduImportHistoryRoute(router: AppRouter) {
+    DocumentRoute(title = ImportStr.aiEduHistoryTitle(), router = router) { scrollBehavior ->
+        AiEduImportHistoryScreen(scrollBehavior = scrollBehavior)
+    }
 }
 
 /**
@@ -363,8 +441,12 @@ fun AboutRoute(
     diagnosticRecorder: DiagnosticRecorder = NoopDiagnosticRecorder,
     appIconShape: Shape = RectangleShape,
 ) {
+    // 平板设置右栏是左栏导航切换的页，不需要自己的返回按钮；手机独立路由才要。
+    // 右栏栈会 provide paneChrome（hostHandlesHorizontalInsets=true），全局路由用默认值。
+    val inTabletPane = LocalTabletSettingsPaneChrome.current.hostHandlesHorizontalInsets
     AboutScreen(
         onBack = { router.popBack() },
+        embedded = inTabletPane,
         liquidGlassBackdrop = rememberLayerBackdrop(),
         onNavigate = { router.navigate(it) },
         appVersion = appVersion,
@@ -379,8 +461,15 @@ fun AboutRoute(
 /** 更新日志路由。 */
 @Composable
 fun ChangelogRoute(router: AppRouter) {
-    DocumentRoute(title = ChromeStr.changelog(), router = router) { scrollBehavior ->
-        ChangelogScreen(scrollBehavior = scrollBehavior)
+    // 更新日志常从设置搜索直接跳进来，在 pad 右栏局部栈里是栈底二级页，
+    // 按栈深判断的 showBackButton 此时为 false。它必须始终留返回按钮才能退回设置。
+    val paneChrome = LocalTabletSettingsPaneChrome.current
+    CompositionLocalProvider(
+        LocalTabletSettingsPaneChrome provides paneChrome.copy(showBackButton = true),
+    ) {
+        DocumentRoute(title = ChromeStr.changelog(), router = router) { scrollBehavior ->
+            ChangelogScreen(scrollBehavior = scrollBehavior)
+        }
     }
 }
 
@@ -425,12 +514,12 @@ fun FeedbackRoute(router: AppRouter) {
         // 类型选择挂在标题下方：顶栏下方的兄弟层，随大标题高度变化上移
         headerOverlay = { backdrop, scrollBehavior ->
             if (state.submittedId == null) {
-                CapsuleSegmentedControl(
+                SegmentedControl(
                     options = listOf(FeedbackStr.typeBug(), FeedbackStr.typeFeature()),
                     selectedIndex = state.kind.ordinal,
                     onSelect = { i -> state.kind = if (i == 0) FeedbackKind.Bug else FeedbackKind.Feature },
                     backdrop = backdrop,
-                    scrollBehavior = scrollBehavior,
+                    surfaceAlpha = LocalTopBarMaterial.current?.alpha?.invoke() ?: 1f,
                     modifier = segmentControlModifier(),
                 )
             }
@@ -492,7 +581,7 @@ fun FeedbackRoadmapRoute(router: AppRouter) {
         title = FeedbackStr.roadmapTitle(),
         onBack = { router.popBack() },
         headerOverlay = { backdrop, scrollBehavior ->
-            CapsuleSegmentedControl(
+            SegmentedControl(
                 // 0 = 全部，1 = 新功能，2 = Bug 修复
                 options = listOf(
                     FeedbackStr.filterAll(),
@@ -512,7 +601,7 @@ fun FeedbackRoadmapRoute(router: AppRouter) {
                     }
                 },
                 backdrop = backdrop,
-                scrollBehavior = scrollBehavior,
+                surfaceAlpha = LocalTopBarMaterial.current?.alpha?.invoke() ?: 1f,
                 modifier = segmentControlModifier(),
             )
         },
@@ -560,7 +649,7 @@ fun WeatherRoute(router: AppRouter) {
     }
     val night = remember(snapshot, minuteTick) { skyPhaseOrNow(snapshot) == SkyPhase.Night }
     val recordKey = remember(snapshot, loading, night) { listOf(snapshot, loading, night) }
-    val weatherThemeController = rememberAppThemeController(isDark = night)
+    val weatherThemeColors = rememberAppThemeColors(isDark = night)
 
     // iOS 原生文档页的顶栏由 Swift 画，Compose 顶栏看不到，因此把同一动作发布给原生 chrome。
     NativeDocumentActionEffect(
@@ -575,7 +664,7 @@ fun WeatherRoute(router: AppRouter) {
 
     // 主题必须包住整个脚手架：顶栏、返回按钮、页面底色都在里面取色，
     // 只包内容层会出现「深色页配浅色顶栏」的割裂。
-    MiuixTheme(controller = weatherThemeController) {
+    AppNexioTheme(colors = weatherThemeColors) {
         CompositionLocalProvider(LocalForcedDarkTheme provides night) {
             DocumentPageScaffold(
                 title = WeatherStr.title(),
@@ -584,7 +673,7 @@ fun WeatherRoute(router: AppRouter) {
                 endAction = { backdropAlpha, shadowAlpha, backdrop ->
                     RefreshTopBarAction(
                         loading = loading,
-                        icon = MiuixIcons.Normal.Refresh,
+                        icon = NexioIcons.Normal.Refresh,
                         contentDescription = CommonStr.update(),
                         onClick = refresh,
                         backdrop = backdrop,
@@ -620,11 +709,11 @@ fun SettingsRoute(
     val isShiftMode by shiftViewModel.isShiftMode.collectAsState()
     // 设置页始终跟应用主题、不被壁纸锁深色。主题必须包住整个 DocumentPageScaffold：
     // 顶栏材质、玻璃返回按钮、页面底色都在脚手架里取色，包在内容层里会继续用外层主题。
-    val settingsThemeController =
-        rememberAppThemeController(isDark = isAppDarkTheme())
+    val settingsThemeColors =
+        rememberAppThemeColors(isDark = isAppDarkTheme())
     // 搜索框挂在 headerOverlay（页面采样层之外），否则它自己会被录进采样层，玻璃折射到自己。
     val searchState = rememberSettingsSearchState()
-    MiuixTheme(controller = settingsThemeController) {
+    AppNexioTheme(colors = settingsThemeColors) {
         CompositionLocalProvider(LocalForcedDarkTheme provides null) {
             DocumentPageScaffold(
                 title = CommonStr.settings(),
@@ -823,6 +912,48 @@ fun UpdateSettingsRoute(
             changelogPageLaidOut = false
         }
     }
+
+    val changelogGestureBase = remember { floatArrayOf(1f, 1f, MORPH_BACKGROUND_SHRINK, 12f) }
+    PredictiveBackAnimation(
+        enabled = changelogMounted && changelogOpen,
+        initialProgress = { changelogFlip.value },
+        onGestureStart = {
+            // 入场没播完就滑返回时，从各动画当前值接着走，不跳回全开
+            changelogGestureBase[0] = changelogFlip.value.coerceIn(0f, 1f)
+            changelogGestureBase[1] = changelogGrow.value.coerceIn(0f, 1f)
+            changelogGestureBase[2] = changelogBackdropScale.value
+            changelogGestureBase[3] = changelogBackdropBlur.value
+        },
+        onProgress = { value ->
+            val remain = if (changelogGestureBase[0] > 0f) {
+                (value / changelogGestureBase[0]).coerceIn(0f, 1f)
+            } else 0f
+            changelogFlip.snapTo(value)
+            changelogGrow.snapTo(changelogGestureBase[1] * remain)
+            changelogBackdropScale.snapTo(1f + (changelogGestureBase[2] - 1f) * remain)
+            changelogBackdropBlur.snapTo(changelogGestureBase[3] * remain)
+        },
+        onDismissed = { changelogOpen = false },
+        onCancelled = {
+            // 手势中途取消：续播回全开，不是停在半路
+            routeScope.launch {
+                coroutineScope {
+                    launch { changelogFlip.animateTo(1f, tween(460, easing = OobeCubicOutEasing)) }
+                    launch { changelogGrow.animateTo(1f, tween(540, easing = OobeCubicOutEasing)) }
+                    launch {
+                        changelogBackdropScale.animateTo(
+                            MORPH_BACKGROUND_SHRINK, tween(460, easing = OobeCubicOutEasing)
+                        )
+                    }
+                    launch {
+                        changelogBackdropBlur.animateTo(
+                            12f, tween(460, easing = OobeCubicOutEasing)
+                        )
+                    }
+                }
+            }
+        },
+    )
     // 右上角「更多」+ 玻璃下拉。触发器由组件自己画（收起态那颗圆），这里只维护开合状态。
     var moreOpen by remember { mutableStateOf(false) }
     val moreFraction = remember { Animatable(0f) }
@@ -845,7 +976,7 @@ fun UpdateSettingsRoute(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MiuixTheme.colorScheme.surface)
+                .background(NexioTheme.colorScheme.surface)
                 .drawWithContent {
                     if (changelogLastRecorded[0] != changelogRecordRequest) {
                         changelogPageLayer.record { this@drawWithContent.drawContent() }
@@ -923,7 +1054,7 @@ fun UpdateSettingsRoute(
                                     // 顶栏拦截盖不到：这里直接转成「退出卡片」，与点遮罩同义
                                     if (heroChrome.blocked) heroChrome.dismiss() else moreOpen = true
                                 },
-                                triggerIcon = MiuixIcons.More,
+                                triggerIcon = NexioIcons.More,
                                 triggerContentDescription = CommonStr.more(),
                                 materialAlpha = moreMaterialAlpha.floatValue,
                             ) {
@@ -972,7 +1103,7 @@ fun UpdateSettingsRoute(
             MirroredSnapshotBackdrop(
                 snapshot = snapshot,
                 shrink = { changelogBackdropScale.value },
-                backgroundColor = MiuixTheme.colorScheme.surface,
+                backgroundColor = NexioTheme.colorScheme.surface,
                 blurRadiusPx = { changelogBackdropBlur.value * routeDensity.density },
             )
         }
@@ -1126,7 +1257,7 @@ fun HolidaySettingsRoute(
         title = ChromeStr.holidaysTitle(),
         onBack = { router.popBack() },
         headerOverlay = { backdrop, scrollBehavior ->
-            CapsuleSegmentedControl(
+            SegmentedControl(
                 options = listOf(
                     HolidayStr.tabAnnual(),
                     HolidayStr.tabOther(),
@@ -1137,14 +1268,14 @@ fun HolidaySettingsRoute(
                 freezeKey = pillFreezeKey,
                 alignKey = pillAlignKey,
                 backdrop = backdrop,
-                scrollBehavior = scrollBehavior,
+                surfaceAlpha = LocalTopBarMaterial.current?.alpha?.invoke() ?: 1f,
                 modifier = segmentControlModifier(),
             )
         },
         endAction = { backdropAlpha, shadowAlpha, backdrop ->
             RefreshTopBarAction(
                 loading = loading,
-                icon = MiuixIcons.Normal.Update,
+                icon = NexioIcons.Normal.Update,
                 contentDescription = CommonStr.update(),
                 onClick = { requestYear(year) },
                 backdrop = backdrop,
@@ -1249,10 +1380,10 @@ fun WidgetIntroRoute(
                             },
                             fontSize = 14.sp,
                             lineHeight = 24.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantActions
+                            color = NexioTheme.colorScheme.onSurfaceVariantActions
                         )
                         Spacer(modifier = Modifier.height(20.dp))
-                        TextButton(
+                        FlatTextButton(
                             text = CommonStr.done(),
                             onClick = {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -1303,6 +1434,47 @@ fun WidgetIntroRoute(
                 onPickWallpaper = onPickWidgetWallpaper,
             )
         }
+    }
+}
+
+/**
+ * AI 功能路由：免费额度、自带服务商设置与各功能入口。
+ */
+@Composable
+fun AiFeaturesRoute(router: AppRouter) {
+    DocumentPageScaffold(
+        title = SettingsStr.aiFeatures(),
+        onBack = { router.popBack() },
+    ) { scrollBehavior, backdrop ->
+        AiFeaturesScreen(
+            scrollBehavior = scrollBehavior,
+            liquidGlassBackdrop = backdrop,
+            onOpenMcp = { router.navigate(AppRoute.McpService) },
+            onOpenReminder = { router.navigate(AppRoute.CourseReminder) },
+            onOpenEduImport = { router.navigate(AppRoute.AiEduUrlEntry) },
+            onOpenTextImport = { router.navigate(AppRoute.AiImport) },
+        )
+    }
+}
+
+/**
+ * MCP 服务路由：本地服务开关、地址与接入说明。
+ *
+ * @param onCopyToClipboard 复制服务器地址；各端注入系统剪切板实现，默认空实现。
+ */
+@Composable
+fun McpServiceRoute(
+    router: AppRouter,
+    onCopyToClipboard: (String) -> Unit = {},
+) {
+    DocumentPageScaffold(
+        title = McpStr.title(),
+        onBack = { router.popBack() },
+    ) { scrollBehavior, _ ->
+        McpServiceScreen(
+            scrollBehavior = scrollBehavior,
+            onCopyToClipboard = onCopyToClipboard,
+        )
     }
 }
 
@@ -1368,10 +1540,10 @@ fun WebDavSettingsRoute(
         title = ChromeStr.webdavBackup(),
         onBack = { router.popBack() },
         endAction = { backdropAlpha, shadowAlpha, backdrop ->
-            LiquidTopBarButton(
+            IconButton(
                 onClick = { onTestConnection() },
                 backdrop = backdrop,
-                icon = if (connected) MiuixIcons.Ok else MiuixIcons.Play,
+                icon = if (connected) NexioIcons.Ok else NexioIcons.Play,
                 contentDescription = if (connected) ChromeStr.connected() else ChromeStr.testConnection(),
                 backdropAlpha = backdropAlpha,
                 shadowAlpha = shadowAlpha,
@@ -1453,7 +1625,7 @@ fun BackupAndMigrationRoute(
         onBack = { router.popBack() },
         headerOverlay = if (switchable) {
             { backdrop, scrollBehavior ->
-                CapsuleSegmentedControl(
+                SegmentedControl(
                     options = switchableModes.map { modeTabLabel(it) },
                     selectedIndex = selectedTab.coerceIn(0, switchableModes.lastIndex),
                     onSelect = goToPage,
@@ -1461,7 +1633,7 @@ fun BackupAndMigrationRoute(
                     freezeKey = pillFreezeKey,
                     alignKey = pillAlignKey,
                     backdrop = backdrop,
-                    scrollBehavior = scrollBehavior,
+                    surfaceAlpha = LocalTopBarMaterial.current?.alpha?.invoke() ?: 1f,
                     modifier = segmentControlModifier(),
                 )
             }
@@ -1599,7 +1771,7 @@ fun CourseTimeSettingsRoute(
                         BlurEffect(null, blurRadiusPx, blurRadiusPx, TileMode.Clamp)
                     } else null
                 }
-                .background(MiuixTheme.colorScheme.surface)
+                .background(NexioTheme.colorScheme.surface)
                 .drawWithContent {
                     // 只在被请求时录一帧整页（形变背景用）；快照覆盖期间实时页面整块不画
                     if (pageLastRecorded[0] != pageRecordRequest) {
@@ -1665,7 +1837,7 @@ fun CourseTimeSettingsRoute(
                 snapshot = background,
                 shrink = { editBackgroundScale.value },
                 modifier = Modifier.fillMaxSize(),
-                backgroundColor = MiuixTheme.colorScheme.surface,
+                backgroundColor = NexioTheme.colorScheme.surface,
                 blurRadiusPx = { managePageBlurRadius.value * density.density },
             )
         }
@@ -1880,7 +2052,7 @@ fun CourseManageRoute(
                     scaleX = shortcutMenuPageScale.value
                     scaleY = shortcutMenuPageScale.value
                 }
-                .background(MiuixTheme.colorScheme.surface)
+                .background(NexioTheme.colorScheme.surface)
                 .drawWithContent {
                     // 只在被请求时录一帧整页（形变背景用）；快照覆盖期间实时页面整块不画
                     if (pageLastRecorded[0] != pageRecordRequest) {
@@ -1984,7 +2156,7 @@ fun CourseManageRoute(
                 snapshot = background,
                 shrink = { editBackgroundScale.value },
                 modifier = Modifier.fillMaxSize(),
-                backgroundColor = MiuixTheme.colorScheme.surface,
+                backgroundColor = NexioTheme.colorScheme.surface,
                 blurRadiusPx = { managePageBlurRadius.value * density.density },
             )
         }
@@ -2130,7 +2302,7 @@ fun CourseManageRoute(
             show = showShortcutMenu,
             items = listOf(
                 ShortcutMenuItem(
-                    icon = MiuixIcons.Edit,
+                    icon = NexioIcons.Edit,
                     label = CommonStr.edit(),
                     onClick = {
                         if (shortcutMenuCourses.isNotEmpty()) {
@@ -2144,7 +2316,7 @@ fun CourseManageRoute(
                     }
                 ),
                 ShortcutMenuItem(
-                    icon = MiuixIcons.Delete,
+                    icon = NexioIcons.Delete,
                     label = CommonStr.delete(),
                     onClick = {
                         pendingDeleteCourses = shortcutMenuCourses.toList()

@@ -78,8 +78,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.material.LocalMaterialNoneEnabled
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.haooz.nexioui.material.LocalMaterialNoneEnabled
+import com.haooz.nexioui.theme.NexioTheme
 
 /** 落地冲击波：中心坐标 + token，触发周围课程卡涟漪。 */
 data class LandRippleSpec(
@@ -254,9 +254,9 @@ fun CourseCard(
         Modifier
     }
 
-    val useMonet = MiuixTheme.isDynamicColor
+    val useMonet = NexioTheme.isDynamicColor
     val inactiveColor =
-        if (useMonet) MiuixTheme.colorScheme.onSurfaceVariantActions else Color(0xFF9E9E9E)
+        if (useMonet) NexioTheme.colorScheme.onSurfaceVariantActions else Color(0xFF9E9E9E)
     val cardColor = remember(
         courseColors.tint,
         inactiveColor,
@@ -271,7 +271,7 @@ fun CourseCard(
             inactiveColor.copy(alpha = effectiveAlpha * 0.7f)
         }
     }
-    val themeBackground = MiuixTheme.colorScheme.background
+    val themeBackground = NexioTheme.colorScheme.background
     // 无壁纸时由宿主给页底色；无材质档有壁纸时自己补同值的一层
     val cardBacking = solidBackingColor
         ?: if (!materialsEnabled) courseCardNoneTierBacking(isDark) else null
@@ -594,6 +594,19 @@ private fun BoxScope.CardContent(
     val nameMaxLines =
         ((availableHeightDp - reservedForInfo) / courseNameLineH).toInt().coerceAtLeast(1)
 
+    // 课名实际占几行决定地点/教师还能换行到几行：剩余高度平分给两者，至少各留一行
+    var nameLineCount by remember(course.name, courseNameFontSize, nameMaxLines) {
+        mutableIntStateOf(1)
+    }
+    val infoMaxLines = if (infoCount == 0) {
+        1
+    } else {
+        val leftover = availableHeightDp -
+            nameLineCount.coerceIn(1, nameMaxLines) * courseNameLineH -
+            infoCount * infoGapDp
+        ((leftover / infoLineH).toInt() / infoCount).coerceAtLeast(1)
+    }
+
     val textAlign = when (cardContentAlignment) {
         CardContentAlignment.TOP_START,
         CardContentAlignment.CENTER_START -> TextAlign.Start
@@ -629,6 +642,7 @@ private fun BoxScope.CardContent(
             textAlign = textAlign,
             maxLines = nameMaxLines,
             overflow = TextOverflow.Ellipsis,
+            onTextLayout = { nameLineCount = it.lineCount },
             modifier = Modifier.fillMaxWidth(),
         )
         if (effectiveShowClassroom) {
@@ -639,7 +653,7 @@ private fun BoxScope.CardContent(
                 lineHeight = infoLineHeight,
                 color = textColor,
                 textAlign = textAlign,
-                maxLines = 1,
+                maxLines = infoMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -652,7 +666,7 @@ private fun BoxScope.CardContent(
                 lineHeight = infoLineHeight,
                 color = textColor,
                 textAlign = textAlign,
-                maxLines = 1,
+                maxLines = infoMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -686,7 +700,7 @@ private fun BoxScope.CardContent(
             fontSize = 9.sp,
             fontWeight = FontWeight.Medium,
             color = when {
-                badge.usesWorkSwapStyle && MiuixTheme.isDynamicColor -> textColor
+                badge.usesWorkSwapStyle && NexioTheme.isDynamicColor -> textColor
                 badge.usesWorkSwapStyle -> if (isDark) Color.White.copy(alpha = 0.8f) else Color.White
                 isDark -> Color.White.copy(alpha = 0.4f)
                 else -> Color.Black.copy(alpha = 0.4f)

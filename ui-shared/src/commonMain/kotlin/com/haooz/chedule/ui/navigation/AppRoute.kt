@@ -90,9 +90,44 @@ sealed interface AppRoute {
         override val id: String get() = "ai_import"
     }
 
+    /**
+     * AI 教务导入（模型自己读页面、打接口、写适配脚本）。
+     *
+     * 与 [AiImport] 不是一回事：那个是「你把 AI 的输出粘进来，本地解析」，
+     * 这个是「模型在教务网页里现场做适配」。
+     */
+    data object AiEduImport : AppRoute {
+        override val id: String get() = "ai_edu_import"
+    }
+
+    /** AI 教务导入第一步：输入教务网址（平板内嵌右栏；确定后跳全屏 [AiEduImport]）。 */
+    data object AiEduUrlEntry : AppRoute {
+        override val id: String get() = "ai_edu_url_entry"
+    }
+
+    /** AI 教务导入历史：AI 写过的每一版脚本。 */
+    data object AiEduImportHistory : AppRoute {
+        override val id: String get() = "ai_edu_import_history"
+    }
+
+    /** AI 教务导入的课程预览：确认后写入课表（草稿经 `AiEduPreviewHolder` 传入）。 */
+    data object AiEduPreview : AppRoute {
+        override val id: String get() = "ai_edu_preview"
+    }
+
     /** 桌面小部件引导（「桌面小部件」）。 */
     data object WidgetIntro : AppRoute {
         override val id: String get() = "widget_intro"
+    }
+
+    /** AI 功能（「AI 功能」）。 */
+    data object AiFeatures : AppRoute {
+        override val id: String get() = "ai_features"
+    }
+
+    /** MCP 服务（「AI 功能」页顶部的入口）：把课表以只读工具暴露给手机上的 AI 助手。 */
+    data object McpService : AppRoute {
+        override val id: String get() = "mcp_service"
     }
 
     /** 课程提醒（「课程提醒」）。 */
@@ -168,7 +203,13 @@ sealed interface AppRoute {
             ScheduleBackup.id -> ScheduleBackup
             ImportExport.id -> ImportExport
             AiImport.id -> AiImport
+            AiEduImport.id -> AiEduImport
+            AiEduUrlEntry.id -> AiEduUrlEntry
+            AiEduImportHistory.id -> AiEduImportHistory
+            AiEduPreview.id -> AiEduPreview
             WidgetIntro.id -> WidgetIntro
+            AiFeatures.id -> AiFeatures
+            McpService.id -> McpService
             CourseReminder.id -> CourseReminder
             HolidaySettings.id -> HolidaySettings
             WebDavSettings.id -> WebDavSettings
