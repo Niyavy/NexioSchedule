@@ -19,6 +19,10 @@ data class SpecialGridLayout(
     val sectionTop: Map<Int, Float>,
     val dividerY: List<Float>,
     val specialBands: List<SpecialGridBand>,
+    /** 顶部自动留白：早于首节的自定义时间课占的空间，网格线不画到这里。 */
+    val topInset: Float = 0f,
+    /** 底部自动留白：晚于末节的自定义时间课占的空间。 */
+    val bottomInset: Float = 0f,
 )
 
 /** 极短特殊块的最小可见高度。 */
@@ -218,6 +222,8 @@ fun SpecialGridLayout.withInsets(topDp: Float, bottomDp: Float): SpecialGridLayo
         } else {
             specialBands.map { it.copy(top = it.top + topDp) }
         },
+        topInset = topDp,
+        bottomInset = bottomDp,
     )
 }
 

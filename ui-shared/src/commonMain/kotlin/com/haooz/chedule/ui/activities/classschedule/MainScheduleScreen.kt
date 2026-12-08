@@ -1638,9 +1638,14 @@ private fun WeekGridPage(
                         } else {
                             0f
                         }
+                        // 网格线只覆盖「节次占用的纵向范围」。上下留白是给早于首节 /
+                        // 晚于末节的自定义时间课让出来的空间，那里没有节次，画线会把
+                        // 空白切成格子，也会把线拉到不属于任何节次的时间段上。
+                        val gridTopY = grid.topInset.dp.toPx()
+                        val gridBottomY = (grid.totalHeight - grid.bottomInset).dp.toPx()
                         // 分界带中间不画，不贯穿午/晚休
-                        val topEdgeY = hairline / 2f
-                        val bottomEdgeY = size.height - hairline / 2f
+                        val topEdgeY = gridTopY + hairline / 2f
+                        val bottomEdgeY = gridBottomY - hairline / 2f
                         drawLine(
                             color = line,
                             start = Offset(sectionWidthPx, topEdgeY),
@@ -1675,9 +1680,11 @@ private fun WeekGridPage(
                                 } else {
                                     sectionWidthPx + dayWidthPx * index
                                 }
-                                var segStart = 0f
+                                // 竖线同样只在节次范围内画：留白区不该有列分隔线
+                                var segStart = gridTopY
                                 for ((bandTop, bandBottom) in breakBandsPx) {
-                                    val segEnd = bandTop.coerceIn(0f, size.height).coerceAtLeast(segStart)
+                                    val segEnd = bandTop.coerceIn(gridTopY, gridBottomY)
+                                        .coerceAtLeast(segStart)
                                     if (segEnd > segStart) {
                                         drawLine(
                                             color = line,
@@ -1686,13 +1693,14 @@ private fun WeekGridPage(
                                             strokeWidth = hairline,
                                         )
                                     }
-                                    segStart = bandBottom.coerceIn(0f, size.height).coerceAtLeast(segStart)
+                                    segStart = bandBottom.coerceIn(gridTopY, gridBottomY)
+                                        .coerceAtLeast(segStart)
                                 }
-                                if (segStart < size.height) {
+                                if (segStart < gridBottomY) {
                                     drawLine(
                                         color = line,
                                         start = Offset(x, segStart),
-                                        end = Offset(x, size.height),
+                                        end = Offset(x, gridBottomY),
                                         strokeWidth = hairline,
                                     )
                                 }
