@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -44,17 +45,14 @@ import com.haooz.chedule.data.appearance.ThemeMode
 import com.haooz.chedule.data.holiday.TeachingWeekReorganizationRule
 import com.haooz.chedule.data.model.Course
 import com.haooz.chedule.data.platform.UpdateController
-import com.haooz.chedule.data.repo.CourseRepository
 import com.haooz.chedule.data.util.todayLocalDate
 import com.haooz.chedule.ui.activities.classschedule.ScheduleGridGeometry
 import com.haooz.chedule.ui.activities.classschedule.ScheduleViewMode
 import com.haooz.chedule.ui.activities.today.TodayAssistantCardData
 import com.haooz.chedule.ui.components.PageSwitchState
 import com.haooz.chedule.ui.components.SharedFileIntent
-import com.haooz.nexioui.motion.MORPH_BACKGROUND_SHRINK
-import com.haooz.nexioui.motion.OobeCubicOutEasing
-import com.haooz.nexioui.motion.OobeQuartOutEasing
 import com.haooz.chedule.ui.navigation.AppRouter
+import com.haooz.chedule.ui.screens.CourseExpandRequest
 import com.haooz.chedule.ui.utils.FeatureLog
 import com.haooz.chedule.ui.utils.HostNavigationState
 import com.haooz.chedule.ui.utils.ScreenCornerRadiiPx
@@ -70,11 +68,15 @@ import com.haooz.chedule.viewmodel.CourseViewModel
 import com.haooz.chedule.viewmodel.ScheduleViewModel
 import com.haooz.chedule.viewmodel.SettingsViewModel
 import com.haooz.chedule.viewmodel.ShiftViewModel
+import com.haooz.nexioui.motion.MORPH_BACKGROUND_SCALE_OPEN_MILLIS
+import com.haooz.nexioui.motion.MORPH_BACKGROUND_SHRINK
+import com.haooz.nexioui.motion.MORPH_OPEN_MILLIS
+import com.haooz.nexioui.motion.OobeCubicOutEasing
+import com.haooz.nexioui.motion.OobeQuartOutEasing
+import com.haooz.nexioui.overscroll.OverScrollState
+import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.softglass.backdrop.GlassBackdrop
 import com.haooz.softglass.backdrop.backdrops.LayerBackdrop
-import kotlin.math.PI
-import kotlin.math.sin
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -85,18 +87,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
-import com.haooz.nexioui.topappbar.SharedScrollBehavior
-import com.haooz.nexioui.overscroll.OverScrollState
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * 课表主界面的状态与交互逻辑，由 [CourseScheduleApp] 用 `remember` 持有。
- *
- * 字段分三类，不要混用：
- * 1. `by mutableStateOf(...)`：界面状态，读写都参与重组；
- * 2. 普通 `var`：每次重组由外壳同步的当前值快照，只在外壳里写，子组合读它不订阅；
- * 3. `lateinit var`：组合期创建、注入一次即不变的实例。
- *
- * `Animatable.value` 一律只在 draw 阶段读，避免逐帧动画触发重组。
+ * 课表主界面的状态与交互逻辑，由 [CourseScheduleApp] 用 `remember` 持有。字段分三类：
+ * 1. `by mutableStateOf(...)`：界面状态，读写参与重组；
+ * 2. 普通 `var`：外壳每次重组同步的值快照，只在外壳写，子组合读不订阅；
+ * 3. `lateinit var`：组合期创建、注入一次即不变。
+ * `Animatable.value` 只在 draw 阶段读，避免逐帧重组。
  */
 
 /** 拖到边缘后每一页之间的驻留时间：卡片停在热区里，每满 500ms 翻一页。 */
@@ -146,14 +146,16 @@ class CourseScheduleAppState {
     lateinit var backToNowSampleBackdrop: LayerBackdrop
     /** [mainContentBackdrop] + 底栏（+ 悬浮钮）= 比底栏高一层的采样层，供 OverlayDialog 使用。 */
     lateinit var overlayGlassBackdrop: GlassBackdrop
+    /** 整屏采样层：顶栏 + 页内容 + 底栏的合成画面，供需要采到顶栏的弹窗（添加课程）使用。 */
+    lateinit var fullScreenBackdrop: LayerBackdrop
     lateinit var windowInfo: WindowInfo
     lateinit var densityProvider: Density
-    lateinit var detailLayerLayoutDirection: LayoutDirection
+    lateinit var morphLayerLayoutDirection: LayoutDirection
     lateinit var switchLayerLayoutDirection: LayoutDirection
     lateinit var hapticFeedback: HapticFeedback
     lateinit var coroutineScope: CoroutineScope
     lateinit var screenGraphicsLayer: GraphicsLayer
-    lateinit var retainedDetailLayer: GraphicsLayer
+    lateinit var retainedMorphLayer: GraphicsLayer
     lateinit var retainedSwitchCardScratchLayer: GraphicsLayer
     lateinit var scheduleScrollState: ScrollState
     lateinit var todayListState: LazyListState
@@ -181,9 +183,10 @@ class CourseScheduleAppState {
     var scheduleScrollBehavior: SharedScrollBehavior? = null
 
     /**
-     * 首页越界状态：顶栏画在 `Scaffold(topBar)` 槽、内容在 content 槽，两者必须读**同一个**
-     * `LocalOverScrollState` 实例，顶栏材质判据的「停在顶部向下回弹」那一支才活。
-     * 只建一份（同一时刻只有一页在滚），由 [CourseScheduleAppMainContent] 提供给整棵 Scaffold。
+     * 首页越界位移：只给「玻璃采样层要不要重录」用（回弹期间内容在动，得跟着重录）。
+     *
+     * 顶栏材质判据不看它 —— 材质只看 [SharedScrollBehavior.edge] 里由滚动容器上报的真实位移，
+     * 下拉回弹不会让材质出现。
      */
     val mainOverScrollState: OverScrollState = OverScrollState()
     lateinit var mainContentNestedScroll: NestedScrollConnection
@@ -203,9 +206,7 @@ class CourseScheduleAppState {
     var smartWeekend: Boolean = false
     var dataVersion: Int = 0
     var teachingWeekRules: List<TeachingWeekReorganizationRule> = emptyList()
-    var holidayVersion: Long = 0L
     var autoAdvancePage: Int = 0
-    var courses: List<Course> = emptyList()
     var dayRange: List<Int> = emptyList()
     var weekDates: List<LocalDate> = emptyList()
     var latestScreenWPx: Float = 0f
@@ -286,22 +287,24 @@ class CourseScheduleAppState {
     // 侧栏伸缩后强制续录 + 顶栏糊层重采样：否则采样停在旧帧，切页才会恢复
     val railBlurResampleEpoch = mutableIntStateOf(0)
     val railForceRecordFrames = intArrayOf(0)
-    var detailCourses by mutableStateOf<List<Course>>(emptyList())
-    var detailCardLeft by mutableFloatStateOf(0f)
-    var detailCardTop by mutableFloatStateOf(0f)
-    var detailCardWidth by mutableFloatStateOf(0f)
-    var detailCardHeight by mutableFloatStateOf(0f)
-    var detailSnapshot by mutableStateOf<TransitionLayerSnapshot?>(null)
-    var showDetail by mutableStateOf(false)
-    /** 详情页是否已放行播放展开动画（见 openCourseDetail：先上屏卡态，再藏源卡拍快照） */
-    var detailMorphStarted by mutableStateOf(false)
+    // 进设置页不走路由滑动，改为从底栏设置圆钮 morph 长出来（临时方案）。
+    var settingsMorphActive by mutableStateOf(false)
+    /** 底栏设置圆钮在根坐标系的矩形，morph 起点。 */
+    var settingsButtonRect by mutableStateOf<Rect?>(null)
+    /** 是否已放行播放展开动画（先上屏卡态，再藏源钮拍背景快照）。 */
+    var settingsMorphStarted by mutableStateOf(false)
+    /** 形变期间藏掉底栏设置圆钮，背景快照里才不会留下它。 */
+    var settingsButtonHidden by mutableStateOf(false)
+    /** 设置圆钮的卡片快照（从整屏录制里裁出圆钮那一块）。 */
+    var settingsCardSnapshot by mutableStateOf<TransitionLayerSnapshot?>(null)
+    /** 形变期间的整屏背景快照：独立缩放 + 模糊，复刻详情页那套。 */
+    var settingsBackgroundSnapshot by mutableStateOf<TransitionLayerSnapshot?>(null)
+    val settingsBackgroundScale = Animatable(1f)
+    val settingsPageBlurRadius = Animatable(0f)
+    /** 普通退出（没有源圆钮可缩回）：复刻 OOBE 收尾的「缩小 + 模糊 + 淡出」。 */
+    val settingsExitAlphaProgress = Animatable(0f)
+    val settingsExitScaleProgress = Animatable(0f)
 
-    // 详情页退出中：主内容提前恢复绘制（快照垫底），画出来后再撤快照。见 onBackStart。
-    var detailExiting by mutableStateOf(false)
-    var detailFromToday by mutableStateOf(false)
-    var detailTargetWeek by mutableIntStateOf(0)
-    /** 进详情前要藏掉的源卡片：先藏再截整页，快照里才不会留下它 */
-    var hiddenCourseIds by mutableStateOf(setOf<String>())
     var isDraggingCard by mutableStateOf(false)
     // 被浮层顶替的 (课程 id, 周次)。必须带周次：多周课在每一周都是同一条记录，
     // 只按 id 隐藏会让所有周的原卡一起消失。只隐藏源周/落点周那一份。
@@ -339,12 +342,7 @@ class CourseScheduleAppState {
         dropTargetRevision++
     }
     var animateInCourseIds by mutableStateOf(setOf<String>())
-    var showRescheduleConflictDialog by mutableStateOf(false)
-    var pendingConflictCourse by mutableStateOf<Course?>(null)
-    /** 第一步选了覆盖/交换：等选择弹窗退出动画结束再开第二步确认弹窗 */
-    var pendingConflictResolution by mutableStateOf<ConflictResolution?>(null)
-    /** 第二步确认弹窗展示的操作；null = 不显示 */
-    var conflictConfirmResolution by mutableStateOf<ConflictResolution?>(null)
+    var expandedCardRequest by mutableStateOf<CourseExpandRequest?>(null)
 
     // 退出动画期间保持 true，结束后原卡片 alpha 恢复 1
     var floatingCardVisible by mutableStateOf(false)
@@ -387,23 +385,10 @@ class CourseScheduleAppState {
     var landRippleCenter by mutableStateOf(Offset.Zero)
     var landRippleToken by mutableIntStateOf(0)
 
-    // 冲突悬停：浮层停在目标卡上方等待用户选择
-    var isConflictHover by mutableStateOf(false)
-    var conflictHoverBobJob by mutableStateOf<Job?>(null)
-
-    // 交换时目标课作为第二浮层交叉飞行
-    var swapFlightVisible by mutableStateOf(false)
-    var swapFlightCourse by mutableStateOf<Course?>(null)
-    var swapFlightOriginCenter by mutableStateOf(Offset.Zero)
-    var swapFlightWidth by mutableFloatStateOf(0f)
-    val swapFlightOffsetX = Animatable(0f)
-    val swapFlightOffsetY = Animatable(0f)
-    val swapFlightScale = Animatable(1f)
     var shortcutMenuCourse by mutableStateOf<Course?>(null)
     var shortcutMenuVisible by mutableStateOf(false)
     var shortcutMenuPosition by mutableStateOf(Offset.Zero)
     var shortcutMenuSize by mutableStateOf(IntSize.Zero)
-    var shortcutMenuBackdrop by mutableStateOf<GlassBackdrop?>(null)
 
     // 左移时菜单右边缘对齐卡片右边缘
     var shortcutMenuAnchorWidth by mutableFloatStateOf(0f)
@@ -511,8 +496,7 @@ class CourseScheduleAppState {
     var pendingEnterCutout by mutableStateOf(false)
 
     // 外观从当前搭配派生，编辑只写 combinations；未加载时回退启动缓存防冷启动闪默认值。
-    // ⚠ 保持未钳制的纯派生：存档保存（AppearanceStore.saveCardBlur 等）与外观编辑页都走它；
-    // 无材质档的「卡片模糊/折射渲染强制关」在 CourseScheduleApp 的 displayAppearance 处做。
+    // 保持未钳制的纯派生：存档保存与编辑页都走它；无材质档的强制关在 displayAppearance 处做。
     fun currentAppearance(): AppearanceConfig =
         combinations.getOrNull(currentCombinationIndex)
             ?.let { AppearanceConfig.fromCombination(it) }
@@ -652,12 +636,6 @@ class CourseScheduleAppState {
     // 页面坐标系 → 窗口坐标系的换算偏移
     var switchContentRootX by mutableFloatStateOf(0f)
 
-    // 提到 Activity 层是为了让液态玻璃重录能在外层读到「滚动中 / 弹窗开合」
-    // （liquidGlassMustRecord、liquidGlassRecordKey），不是为了防销毁。
-    val scheduleSelectedCourse = mutableStateOf<Course?>(null)
-    val scheduleSelectedCourses = mutableStateOf<List<Course>>(emptyList())
-    val scheduleShowCourseDetail = mutableStateOf(false)
-
     // 今日页各日期页独立 LazyListState，这里只收「是否在滚」供液态玻璃重录
     val todayListScrollInProgress = mutableStateOf(false)
     var switchContentRootY by mutableFloatStateOf(0f)
@@ -669,10 +647,6 @@ class CourseScheduleAppState {
     var switchReloadJob by mutableStateOf<Job?>(null)
     val switchAnimProgress = Animatable(0f)
     val managePageBlurRadius = Animatable(0f)
-
-    // 详情 morph 的整屏背景快照：录一帧主内容后独立缩放，避免实时内容缩放导致的整页重组
-    var detailBackgroundSnapshot by mutableStateOf<TransitionLayerSnapshot?>(null)
-    val detailBackgroundScale = Animatable(1f)
 
     // 仅课程长按菜单模糊；空白格菜单不模糊
     val shortcutMenuBlurRadius = Animatable(0f)
@@ -730,7 +704,6 @@ class CourseScheduleAppState {
     }
 
     val currentDayOfWeek get() = todayLocalDate().dayOfWeek.isoDayNumber
-    val teachingWeekRepository = CourseRepository.getInstance()
 
     // 节假日/调休保存后需能重算跳周；resume 时刷新版本号
     val basePage get() = (currentWeek - 1).coerceIn(0, (totalWeeks - 1).coerceAtLeast(0))
@@ -770,7 +743,6 @@ class CourseScheduleAppState {
             return if (target >= 1 && target != live) target else live
         }
 
-    // dataVersion + courses 引用都进 key：调课 size 可能不变，只靠 size 会让智能周末星期行停在旧值
     val viewingIsHoliday get() = viewModel.isWeekHoliday(currentViewingWeek)
 
     // 主界面切页不做圆角裁切：各 tab 页都方角铺满。
@@ -880,16 +852,6 @@ class CourseScheduleAppState {
         landRippleCenter = center
         landRippleToken++
     }
-    val stopConflictHover: () -> Unit = {
-        conflictHoverBobJob?.cancel()
-        conflictHoverBobJob = null
-        isConflictHover = false
-    }
-    val clearSwapFlight: () -> Unit = {
-        swapFlightVisible = false
-        swapFlightCourse = null
-    }
-
     /**
      * 浮层收尾的统一定额：位置、缩放、拖拽残留全部归零。
      *
@@ -913,17 +875,10 @@ class CourseScheduleAppState {
 
     /** 直接取消浮层（返回键 / 点空白 / 无有效落点）：先弹回 1.0 再收尾，让原卡片的 alpha 平滑恢复。 */
     val dismissFloatingCard: () -> Unit = {
-        stopConflictHover()
-        clearSwapFlight()
         // 浮层可能不走 onCourseDragEnd 就被关掉，自动翻周必须一起停
         stopEdgeAutoPage()
         // 高光 / 提示都看它：不在收尾路径里复位会一直亮着
         isFloatingCardDragging = false
-        // 浮层都没了，冲突选择 / 二次确认不能留在屏幕上
-        showRescheduleConflictDialog = false
-        pendingConflictResolution = null
-        conflictConfirmResolution = null
-        pendingConflictCourse = null
         coroutineScope.launch {
             floatingScale.animateTo(1f, tween(durationMillis = 180))
             settleFloatingCard()
@@ -949,9 +904,7 @@ class CourseScheduleAppState {
     }
 
     /**
-     * 浮动卡片的飞行节奏：位置按缓入缓出插值，缩放 1 → [peakScale] → 1 再轻弹落地，
-     * 落地前 80% 触发一次涟漪。粘贴、覆盖、交换、回程四条路径共用同一份时序。
-     *
+     * 浮动卡片飞行节奏：位置缓入缓出，缩放 1 → [peakScale] → 1 轻弹落地，落地前 80% 触发涟漪；粘贴/覆盖/交换/回程共用此时序。
      * @param startX 起始相对偏移（相对浮层锚点）
      * @param endX 终点相对偏移（相对浮层锚点，不是相对起点）
      * @param rippleCenter 涟漪中心（绝对坐标，飞行途中才求值）
@@ -1145,7 +1098,7 @@ class CourseScheduleAppState {
             try {
                 while (true) {
                     // 第一页也要先等满 500ms；翻完回到这里再等 500ms 翻下一页
-                    delay(EDGE_AUTO_PAGE_INTERVAL_MS)
+                    delay(EDGE_AUTO_PAGE_INTERVAL_MS.milliseconds)
                     if (edgeAutoPageStopRequested || !edgeAutoPageEnabled ||
                         edgeAutoPageLatestDir != nextDir
                     ) break
@@ -1328,161 +1281,6 @@ class CourseScheduleAppState {
         }
     }
 
-    /** 冲突取消 / 覆盖确认：沿用粘贴节奏从当前悬停位置飞到 [destOffsetX]/[destOffsetY]。 */
-    fun flyFloatingCardWithPasteMotion(destOffsetX: Float, destOffsetY: Float) {
-        stopConflictHover()
-        coroutineScope.launch {
-            isSnapping = true
-            isPasteFlight = true
-            floatingScale.snapTo(1f)
-            runFloatingFlight(
-                startX = floatingOffsetX.floatValue,
-                startY = floatingOffsetY.floatValue,
-                endX = destOffsetX,
-                endY = destOffsetY,
-                rippleCenter = {
-                    Offset(
-                        draggedCardPosition.x + destOffsetX,
-                        draggedCardPosition.y + destOffsetY
-                    )
-                },
-            )
-            clearSwapFlight()
-            settleFloatingCard()
-        }
-    }
-
-    /**
-     * 源课的「回程锚点」：同一张卡的位置，但跨周时只取**相邻页**（偏一屏）。
-     *
-     * 第 7 周拖到第 10 周后取消/交换，真实源周在屏幕外三页远；飞那么远用户也看不见，
-     * 只要往源周方向飞出一屏（第 9 周同位置）就够了。同周时就是本页原格中心。
-     */
-    private fun sourceHomeCenter(source: Course): Offset {
-        val span = source.endSection - source.startSection
-        val base = computeTargetCenter(draggedColumnDay, source.startSection, span)
-            ?: computeTargetCenter(source.dayOfWeek, source.startSection, span)
-            ?: Offset(
-                draggedCardPosition.x + floatingOffsetX.floatValue,
-                draggedCardPosition.y + floatingOffsetY.floatValue
-            )
-        val pageDelta = when {
-            draggedWeek < currentViewingWeek -> -1
-            draggedWeek > currentViewingWeek -> 1
-            else -> 0
-        }
-        return if (pageDelta == 0) base
-        else Offset(base.x + pageDelta * latestScreenWPx, base.y)
-    }
-
-    // 冲突取消：飞到源周方向的相邻页（同周则回原格）
-    val flyFloatingCardHome: () -> Unit = {
-        val source = draggedCardCourse
-        if (source != null) {
-            val home = sourceHomeCenter(source)
-            flyFloatingCardWithPasteMotion(
-                home.x - draggedCardPosition.x,
-                home.y - draggedCardPosition.y
-            )
-        } else {
-            flyFloatingCardWithPasteMotion(0f, 0f)
-        }
-    }
-
-    // 覆盖确认：粘贴节奏飞到目标格
-    val flyFloatingCardToDropTarget: () -> Unit = {
-        val source = draggedCardCourse
-        val target = pendingDropTarget
-        if (source != null && target != null) {
-            val span = source.endSection - source.startSection
-            val targetCenter = computeTargetCenter(target.first, target.second, span)
-            if (targetCenter != null) {
-                flyFloatingCardWithPasteMotion(
-                    targetCenter.x - draggedCardPosition.x,
-                    targetCenter.y - draggedCardPosition.y
-                )
-            } else {
-                dismissFloatingCard()
-            }
-        } else {
-            dismissFloatingCard()
-        }
-    }
-
-    // 交换双浮层交叉飞行（480ms / 1→1.4→1.0）
-    val flySwapCards: (conflictCourse: Course) -> Unit = { conflictCourse ->
-        stopConflictHover()
-        val source = draggedCardCourse
-        val dropTarget = pendingDropTarget
-        if (source == null || dropTarget == null) {
-            clearSwapFlight()
-            dismissFloatingCard()
-        } else {
-            val sourceSpan = source.endSection - source.startSection
-            val targetCenter = computeTargetCenter(dropTarget.first, dropTarget.second, sourceSpan)
-            val occupiedSpan = conflictCourse.endSection - conflictCourse.startSection
-            // 冲突课所在**列**：调课日列的数据星期 ≠ 列星期，几何必须按列取
-            val conflictColumn = columnForDataPosition(
-                conflictCourse.dayOfWeek,
-                dataPositionForColumn(dropTarget.first).second
-            )
-            val occupiedCenter = computeTargetCenter(
-                conflictColumn,
-                conflictCourse.startSection,
-                occupiedSpan
-            )
-            if (targetCenter == null || occupiedCenter == null) {
-                clearSwapFlight()
-                dismissFloatingCard()
-            } else {
-                coroutineScope.launch {
-                    val bounds = gridGeometry?.dayBounds?.get(conflictColumn)
-                    val cardPadPx = with(densityProvider) { 2.dp.toPx() }
-                    swapFlightCourse = conflictCourse
-                    swapFlightOriginCenter = occupiedCenter
-                    swapFlightWidth = if (bounds != null && bounds.size >= 2) {
-                        (bounds[1] - bounds[0] - cardPadPx * 2f).coerceAtLeast(1f)
-                    } else {
-                        draggedCardSize.x
-                    }
-                    swapFlightOffsetX.snapTo(0f)
-                    swapFlightOffsetY.snapTo(0f)
-                    swapFlightScale.snapTo(1f)
-                    swapFlightVisible = true
-
-                    isSnapping = true
-                    isPasteFlight = true
-                    floatingScale.snapTo(1f)
-                    // 冲突课飞向源周：跨周时只到相邻页同位置（屏幕外一屏），
-                    // 不飞回真实源周（可能隔好几页，用户也看不到）
-                    val sourceHome = sourceHomeCenter(source)
-                    val tgtEndX = sourceHome.x - occupiedCenter.x
-                    val tgtEndY = sourceHome.y - occupiedCenter.y
-
-                    // 两张卡片交叉飞行：主卡片各自插值到目标格，冲突卡同步位移与缩放
-                    runFloatingFlight(
-                        startX = floatingOffsetX.floatValue,
-                        startY = floatingOffsetY.floatValue,
-                        endX = targetCenter.x - draggedCardPosition.x,
-                        endY = targetCenter.y - draggedCardPosition.y,
-                        rippleCenter = { targetCenter },
-                        onFrame = { t, scale ->
-                            swapFlightOffsetX.snapTo(tgtEndX * t)
-                            swapFlightOffsetY.snapTo(tgtEndY * t)
-                            swapFlightScale.snapTo(scale)
-                        },
-                    )
-
-                    clearSwapFlight()
-                    settleFloatingCard()
-                    swapFlightOffsetX.snapTo(0f)
-                    swapFlightOffsetY.snapTo(0f)
-                    swapFlightScale.snapTo(1f)
-                }
-            }
-        }
-    }
-
     // 由浮层中心点对齐网格，得出落点 (dayOfWeek, startSection)
     fun computeDropTarget(centerX: Float, firstSectionCenterY: Float): Pair<Int, Int>? {
         val geom = gridGeometry ?: return null
@@ -1567,75 +1365,55 @@ class CourseScheduleAppState {
         )
     }
 
-    fun openCourseDetail(
-        courses: List<Course>,
-        cardLeft: Float,
-        cardTop: Float,
-        cardWidth: Float,
-        cardHeight: Float,
-        cardLayer: TransitionLayerSnapshot?,
-        fromToday: Boolean,
-        courseIdToHide: String = courses.firstOrNull()?.id ?: "",
-        targetWeek: Int = 0
-    ) {
-        detailCourses = courses
-        detailCardLeft = cardLeft
-        detailCardTop = cardTop
-        detailCardWidth = cardWidth
-        detailCardHeight = cardHeight
-        detailFromToday = fromToday
-        detailTargetWeek = targetWeek
-        // 重新进入：上次退出若没来得及复位（异常路径），这里兜底
-        detailExiting = false
-        val cardSource = cardLayer?.takeIf {
-            it.layer.size.width > 0 && it.layer.size.height > 0
-        }
-        detailSnapshot = cardSource?.let { source ->
-            // 子图层依赖要保留在上面的 lazy / 响应式分支之外
-            retainedDetailLayer.record(
-                densityProvider,
-                detailLayerLayoutDirection,
-                source.layer.size
-            ) {
-                drawLayer(source.layer)
-            }
-            TransitionLayerSnapshot(retainedDetailLayer, source.bounds)
-        }
-        // 先藏源卡片、再录整屏背景
-        detailMorphStarted = false
+    /**
+     * 设置页 morph：卡片 → 全屏的展开流程。
+     *
+     * 1. 录一帧含设置圆钮的整屏，把圆钮那一块保留成卡片快照；
+     * 2. 藏掉圆钮后再录一帧，得到不含源钮的整屏背景快照；
+     * 3. 浮层先停在起点卡态，两帧后放行，背景同步缩小 + 模糊。
+     */
+    fun openSettingsMorph() {
+        val rect = settingsButtonRect ?: return
+        if (rect.width <= 0f || rect.height <= 0f || settingsMorphActive) return
+        settingsMorphStarted = false
         coroutineScope.launch {
-            // 卡片快照先冻结成位图
-            val cardSnapshot = detailSnapshot
-            if (cardSource != null && cardSnapshot != null) {
-                runCatching { cardSource.layer.toImageBitmap() }.getOrNull()
-                    ?.let { cardSnapshot.frozen = it }
+            // 源钮还在屏上：整屏录制里包含它，只截它那一块当卡片快照
+            prepareMainContentLayer()
+            retainedMorphLayer.record(
+                densityProvider,
+                morphLayerLayoutDirection,
+                IntSize(rect.width.toInt(), rect.height.toInt()),
+            ) {
+                translate(-rect.left, -rect.top) { drawLayer(screenGraphicsLayer) }
             }
-            // 详情页先按「起点卡态」上屏
-            // 同一帧再藏掉源卡片，下一帧起浮层卡就接替了它的位置
-            showDetail = true
-            // 没有卡片快照就没有浮层卡接替位置，此时不能藏源卡，否则会露白
-            hiddenCourseIds = if (cardSnapshot != null) setOf(courseIdToHide) else emptySet()
-            // 这里录制到的是「源卡已隐藏」后的绘制，快照自然不含源卡片
+            val card = TransitionLayerSnapshot(retainedMorphLayer)
+            runCatching { retainedMorphLayer.toImageBitmap() }.getOrNull()
+                ?.let { card.frozen = it }
+            settingsCardSnapshot = card
+            // 浮层先按起点卡态上屏，替身卡接住圆钮位置后才藏源钮，看不出闪
+            settingsMorphActive = true
+            settingsButtonHidden = true
+            // 藏源钮后再录背景，快照里不会留下它
             prepareMainContentLayer()
             val background = TransitionLayerSnapshot(screenGraphicsLayer)
-            // 背景要 3×3 平铺整屏：先光栅化，形变期间只画一张纹理
             background.freezeSource()
-            detailBackgroundSnapshot = background
-            detailBackgroundScale.snapTo(1f)
-            // 快照层上屏后再放行动画，展开首帧不会空洞
+            settingsBackgroundSnapshot = background
+            settingsBackgroundScale.snapTo(1f)
+            settingsPageBlurRadius.snapTo(0f)
+            // 快照层上屏后再放行动画
             withFrameNanos { }
             withFrameNanos { }
-            detailMorphStarted = true
+            settingsMorphStarted = true
             launch {
-                managePageBlurRadius.animateTo(
-                    HostNavigationState.DETAIL_BACKDROP_BLUR_DP,
-                    animationSpec = tween(580, easing = OobeQuartOutEasing)
+                settingsPageBlurRadius.animateTo(
+                    12f,
+                    animationSpec = tween(MORPH_OPEN_MILLIS, easing = OobeQuartOutEasing),
                 )
             }
             launch {
-                detailBackgroundScale.animateTo(
+                settingsBackgroundScale.animateTo(
                     MORPH_BACKGROUND_SHRINK,
-                    animationSpec = tween(580, easing = OobeQuartOutEasing)
+                    animationSpec = tween(MORPH_BACKGROUND_SCALE_OPEN_MILLIS, easing = OobeQuartOutEasing),
                 )
             }
         }
@@ -1652,24 +1430,23 @@ class CourseScheduleAppState {
             delay(50.milliseconds)
             // 截不到（OOM）就不做开洞快照，直接照常进搭配页。
             val captured = captureMainContentBitmap()
-            val currentSnapshot = captured
             val oldCustomize = customizeSnapshot
             val oldCover = snapshotCoverBitmap
-            customizeSnapshot = currentSnapshot
+            customizeSnapshot = captured
             // 先丢弃引用，下一帧再 recycle，避免仍在组合树中的 Image 读到已释放位图
             if (combinations.isNotEmpty()) {
                 combinations = combinations.toMutableList().also {
-                    it[0] = it[0].copy(snapshot = currentSnapshot)
+                    it[0] = it[0].copy(snapshot = captured)
                 }
             }
             launch {
                 delay(32.milliseconds)
-                recycleSnapshot(oldCustomize, currentSnapshot, captured)
-                recycleSnapshot(oldCover, currentSnapshot, captured)
+                recycleSnapshot(oldCustomize, captured, captured)
+                recycleSnapshot(oldCover, captured, captured)
                 oldCombSnapshots.forEach { snap ->
                     recycleSnapshot(
                         snap,
-                        currentSnapshot,
+                        captured,
                         captured,
                         WallpaperStore.currentImageBitmap(),
                     )

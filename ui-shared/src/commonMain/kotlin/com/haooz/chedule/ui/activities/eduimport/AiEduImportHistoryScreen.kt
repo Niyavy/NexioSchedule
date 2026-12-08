@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -36,11 +37,13 @@ import com.haooz.chedule.data.ai.AiEduScriptRecord
 import com.haooz.chedule.data.ai.AiEduScriptStore
 import com.haooz.chedule.i18n.ImportStr
 import com.haooz.chedule.ui.activities.FeedbackPlaceholder
+import com.haooz.chedule.ui.components.PageRecordOnChange
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text
 import com.haooz.softglass.shape.ContinuousCapsule
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
+import kotlinx.datetime.number
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import com.haooz.nexioui.card.Card
@@ -50,8 +53,8 @@ import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 import androidx.compose.material3.Text as PlainText
 
 @Composable
@@ -66,12 +69,15 @@ fun AiEduImportHistoryScreen(
     LaunchedEffect(Unit) {
         records = AiEduScriptStore.load().sortedByDescending { it.createdAtMs }
     }
+    // 读完才知道是空态还是列表：两种版式都要重录采样层
+    PageRecordOnChange(records?.size)
 
     Scaffold(topBar = {}) { paddingValues ->
+        val listState = rememberLazyListState()
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(listState, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
@@ -116,6 +122,8 @@ fun AiEduImportHistoryScreen(
 private fun AiEduScriptCard(record: AiEduScriptRecord) {
     val theme = NexioTheme.colorScheme
     var expanded by remember(record.id) { mutableStateOf(false) }
+    // 展开/收起改卡片高度，采样层要跟着重录
+    PageRecordOnChange(expanded)
     val statusColor = if (record.ok) theme.primary else theme.error
     val statusText = if (record.ok) {
         ImportStr.aiEduHistorySuccess(record.courseCount)
@@ -223,8 +231,8 @@ private fun formatScriptTime(ms: Long): String {
     val dt = runCatching {
         Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.currentSystemDefault())
     }.getOrNull() ?: return ""
-    val month = dt.monthNumber.toString().padStart(2, '0')
-    val day = dt.dayOfMonth.toString().padStart(2, '0')
+    val month = dt.month.number.toString().padStart(2, '0')
+    val day = dt.day.toString().padStart(2, '0')
     val hour = dt.hour.toString().padStart(2, '0')
     val minute = dt.minute.toString().padStart(2, '0')
     return "$month-$day $hour:$minute"

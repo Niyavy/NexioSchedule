@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.haooz.nexioui.cardexpand.CardExpand
+import com.haooz.chedule.ui.components.PageRecordOnChange
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text as Text
 import com.haooz.chedule.ui.data.changelogData
@@ -49,9 +50,9 @@ import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
 import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 /** 预加载时先排的条目数：够铺满首屏，剩下的等展开到位再补齐。 */
 private const val ChangelogInitialRows = 4
@@ -85,6 +86,8 @@ fun ChangelogScreen(
             if (settled) renderCount = changelogData.size
         }
 
+        // 展开态与补齐条目数都改采样像素（卡片高度、列表长度）
+        PageRecordOnChange(expandedStates.toList(), renderCount)
         // 首尾两行的按下态/水波纹要跟着卡片的圆角走，否则点按时会从圆角处露出直角
         val cardRadius = CardDefaults.CornerRadius
         val topRowShape = remember(cardRadius) {
@@ -107,10 +110,11 @@ fun ChangelogScreen(
         Scaffold(
             topBar = {}
         ) { paddingValues ->
+            val contentScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical()
+                    .scrollEdge(contentScroll, scrollBehavior)
                     .scrollEndHaptic(
                         hapticFeedbackType = HapticFeedbackType.TextHandleMove
                     )
@@ -118,7 +122,7 @@ fun ChangelogScreen(
                     .then(
                         scrollBehavior?.let { Modifier.nestedScroll(it.nestedScrollConnection) } ?: Modifier
                     )
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(contentScroll)
                     .padding(
                         start = tabletHorizontalPadding,
                         end = tabletHorizontalPadding,

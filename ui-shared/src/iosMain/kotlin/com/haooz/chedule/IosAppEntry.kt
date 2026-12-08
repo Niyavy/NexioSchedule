@@ -17,6 +17,7 @@ import com.haooz.chedule.data.storage.IosSqlStorage
 import com.haooz.chedule.data.IosWallpaperBackend
 import com.haooz.chedule.data.IosWallpaperPicker
 import com.haooz.chedule.data.IosWidgetSnapshot
+import com.haooz.chedule.data.NexioNative
 import com.haooz.chedule.data.platform.NsFileAppFile
 import com.haooz.chedule.data.WallpaperStore
 import com.haooz.chedule.data.platform.defaultDocumentsDir
@@ -85,6 +86,7 @@ import com.haooz.chedule.ui.web.rememberIosWebHost
 import com.haooz.chedule.uishared.resources.Res
 import com.haooz.chedule.uishared.resources.about_app_icon
 import com.haooz.chedule.viewmodel.settingsViewModel
+import com.haooz.softglass.glass.SoftGlassBackdropAccelerator
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import com.haooz.softglass.shape.G2Continuity
 import org.jetbrains.compose.resources.imageResource
@@ -94,15 +96,9 @@ import platform.Foundation.dataWithContentsOfFile
 import platform.UIKit.UIPasteboard
 
 /**
- * iOS 启动注入 —— 对应 Android 的 `NexioApplication.onCreate()` 开头。
- *
- * ⚠ **必须在 Swift 侧 `@main` 的 `init()` 里调用，且早于任何 Compose 界面出现**。
- *
- * ⚠ **函数名别以 `init` 开头**：Kotlin/Native 导出 ObjC 时，`initXxx` 会被当成构造器，
- * Swift 侧 `IosAppEntryKt.` 下**找不到**该方法（已实测：其他方法都在，唯独它 `has no member`）。
- * 缺任何一个初始化都会首次使用时抛异常（AppInfo→app_version 丢失、AppStorage/AppFiles 首次调用即抛）。
- *
- * Also injects the toast host, the wallpaper backend and the schedule-change sink.
+ * iOS 启动注入 —— 对应 Android `NexioApplication.onCreate()` 开头，须在 Swift `@main` 的 `init()` 中早于任何 Compose 调用。
+ * 函数名不能以 `init` 开头：Kotlin/Native 导出 ObjC 时 `initXxx` 会被当构造器，Swift 侧找不到该方法。
+ * 缺任一初始化都会在首次使用时抛异常（AppInfo/app_version、AppStorage/AppFiles）。另注入 toast host、壁纸后端与 schedule-change sink。
  */
 fun bootstrapNexioIos() {
     val version = NSBundle.mainBundle
@@ -112,14 +108,13 @@ fun bootstrapNexioIos() {
     // WakeUp 导入要跑无头 WKWebView，实现是 iOS 专有的，注入给共享的 ShareCodeImport
     ShareCodeImport.wakeUpRunner = { shareKey, script -> IosWakeUpImport.run(shareKey, script) }
 
-    // 与 Android 同一个 nexio.db：键值表 + 课程行表同库同事务。
-    // ⚠ 不能退回 UserDefaults：两端 schema 分叉会让备份/恢复只在一端正确。
+    // 与 Android 同一个 nexio.db：键值表 + 课程行表同库同事务（退回 UserDefaults 会让两端 schema 分叉）。
     AppStorage.init { name -> IosSqlStorage.store(name) }
     // 课程行表接线。取不到就抛，不退回 JSON。
     CourseStorage.install { IosSqlStorage.courseRows() }
-    // iOS 从第一天就是 nexio.db：没有 blob / UserDefaults 存量可搬，直接记为已迁移。
-    // Android 那边由 LegacyStorageMigration 调 migrateLegacyEntitiesOnce 真正搬数据。
-    runCatching { IosSqlStorage.courseRows().markFullyMigrated() }
+
+    // 材质档位：与 Android / 桌面同一条载入路径，启动即应用用户选择（含能力归一化）。
+    com.haooz.chedule.ui.utils.AppMaterialSettings.load()
 
     // 语言镜像尽早就位：core 数据类的显示变体（DisplayLang）依赖它；与 CourseScheduleApp 里的恢复同值
     com.haooz.chedule.i18n.AppLanguage.init(com.haooz.chedule.i18n.LanguageStore.load())
@@ -129,9 +124,9 @@ fun bootstrapNexioIos() {
         readAsset = { path ->
             // 内置学校索引引导用；失败需**抛**，由 SchoolRepository 捕获日志并跳过引导。
             val resolved = NSBundle.mainBundle.pathForResource(path, null)
-                ?: error(L("内置资源缺失：%s", "Missing built-in resource: %s")(path))
+                ?: error(L("内置资源缺失：%s", "Missing built-in resource: %s", "內建資源缺失：%s", "內置資源缺失：%s", "組み込みリソースがありません：%s")(path))
             NSData.dataWithContentsOfFile(resolved)?.toByteArray()
-                ?: error(L("内置资源读取失败：%s", "Failed to read built-in resource: %s")(path))
+                ?: error(L("内置资源读取失败：%s", "Failed to read built-in resource: %s", "內建資源讀取失敗：%s", "內置資源讀取失敗：%s", "内蔵リソースの読み込みに失敗しました：%s")(path))
         },
     )
 
@@ -140,6 +135,13 @@ fun bootstrapNexioIos() {
     WallpaperStore.backend = wallpaperBackend
     // 首帧壁纸同步解码（skia 本身同步）：首帧就要带上用户壁纸，等协程会先画一帧底色再跳。
     WallpaperStore.synchronousLoader = { wallpaperBackend.loadNow() }
+
+    // 柔光玻璃金字塔走 Rust（与 Android 同一份 crate）。
+    SoftGlassBackdropAccelerator.pyramidBuilder = { pixels, width, height, levelCount, blurRadius ->
+        NexioNative.buildPyramid(pixels, width, height, levelCount, blurRadius)
+    }
+    // 壁纸测光同样走 Rust：直接采样 Skia 位图内存，不复制整图。
+    WallpaperStore.lightnessSampler = { image -> NexioNative.measureLightness(image) }
 
     // 原生提示条：把 showToast 接到 UIKit HUD；不注入则 native actual 只打日志，用户「点了没反应」。
     IosToast.install()
@@ -160,11 +162,7 @@ private object IosScheduleChangeSink : ScheduleChangeSink {
     override fun refreshWidgets() = IosWidgetSnapshot.refresh()
 }
 
-/**
- * 文件选择/另存实现，全 app 共用一个。
- *
- * ⚠ 必须全局单例：delegate 是弱引用、靠自身字段强引用；挂在顶层 val 上以免 picker 弹出后实例被回收。
- */
+/** 文件选择/另存实现，全 app 共用一个顶层单例：delegate 弱引用靠自身字段强引用，防止 picker 弹出后实例被回收。 */
 private val fileController = IosScheduleFileController()
 
 /** 相册选壁纸实现，全 app 共用一个（delegate 强引用同上） */
@@ -204,8 +202,7 @@ internal fun NexioIosMain(host: IosAppHost) {
             StatsReporter.reportInstallOnce()
         }
     }
-    // 注入自检：iOS 的 AppStorage/UserDefaults 与 AppFiles/NSFileManager 是新写的，
-    // 编译通过 ≠ 落盘与还原类型正确（Int/Long 不分是雷区）。降级为启动日志仍是唯一运行时证据，别删。
+    // 注入自检：编译通过 ≠ 落盘与还原类型正确（Int/Long 不分）；降级为启动日志是唯一运行时证据。
     LaunchedEffect(Unit) {
         runCatching {
             val store = AppStorage.store("ios_smoke_test")
@@ -260,6 +257,8 @@ internal fun NexioIosMain(host: IosAppHost) {
                             showClassroom = d.showClassroom,
                             showTeacher = d.showTeacher,
                             surfaceOpacity = d.surfaceOpacity,
+                            glassBackdrop = d.glassBackdrop,
+                            glassStyle = d.glassStyle,
                             // 下课烟花是 Android 专有（LocalContext/nanoTime），iOS 不渲染
                             fireworksOverlay = null,
                             onOpenWeather = { router.navigate(AppRoute.Weather) },
@@ -385,14 +384,14 @@ internal fun NexioIosRouteContent(router: AppRouter, route: AppRoute) {
             CourseReminderRoute(
                 router = router,
                 reminderController = reminderController,
-                testActionLabel = if (islandNotification) L("测试灵动岛", "Test Dynamic Island")() else L("测试通知", "Test Notification")(),
+                testActionLabel = if (islandNotification) L("测试灵动岛", "Test Dynamic Island", "測試靈動島", "測試靈動島", "ダイナミックアイランドをテスト")() else L("测试通知", "Test Notification", "測試通知", "測試通知", "テスト通知")(),
                 onSendTestNotification = {
                     if (islandNotification) {
                         IosCourseLiveActivity.startTest()
-                        showToast(L("已启动灵动岛测试", "Dynamic Island test started")())
+                        showToast(L("已启动灵动岛测试", "Dynamic Island test started", "已啟動靈動島測試", "已啓動靈動島測試", "ダイナミックアイランドのテストを開始しました")())
                     } else {
                         IosCourseNotifier.sendTestNotification()
-                        showToast(L("已发送测试通知", "Test notification sent")())
+                        showToast(L("已发送测试通知", "Test notification sent", "已傳送測試通知", "已發送測試通知", "テスト通知を送信しました")())
                     }
                 },
             )

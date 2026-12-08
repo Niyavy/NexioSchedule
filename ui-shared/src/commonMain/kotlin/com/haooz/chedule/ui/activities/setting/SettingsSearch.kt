@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -31,11 +32,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.haooz.chedule.i18n.AboutStr
+import com.haooz.chedule.i18n.AiStr
 import com.haooz.chedule.i18n.BackupStr
+import com.haooz.chedule.i18n.ChromeStr
 import com.haooz.chedule.i18n.CommonStr
+import com.haooz.chedule.i18n.FeedbackStr
 import com.haooz.chedule.i18n.L10n
+import com.haooz.chedule.i18n.McpStr
 import com.haooz.chedule.i18n.PreferenceStr
 import com.haooz.chedule.i18n.ReminderStr
+import com.haooz.chedule.i18n.SchedStr
 import com.haooz.chedule.i18n.SettingsStr
 import com.haooz.chedule.i18n.TimeCfgStr
 import com.haooz.chedule.ui.components.text.material.Text
@@ -48,13 +54,14 @@ import com.haooz.nexioui.searchbar.InputField
 import com.haooz.nexioui.searchbar.SearchBar
 import com.haooz.nexioui.icon.NexioIcons
 import com.haooz.nexioui.icon.extended.Close
+import com.haooz.nexioui.scrolledge.LocalScrollEdgeState
 import com.haooz.nexioui.topbarmaterial.LocalTopBarMaterial
+import com.haooz.nexioui.topbarmaterial.TopBarMaterialThreshold
 import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.topbarmaterial.rememberTopBarMaterialState
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.LocalOverScrollState
 
 /** 搜索框整块占用的高度（上下间距 + 输入框最小高度），列表按它让位。 */
 internal val SettingsSearchBarBlockHeight = 59.dp
@@ -104,10 +111,12 @@ internal fun SettingsSearchHeader(
 ) {
     val glassDisabled = AppMaterialSettings.isNoneTier()
     // 优先用页面下发的那一份（与返回键同帧）；独立使用时退回自己的判据
-    val overScrollState = LocalOverScrollState.current
+    val pageEdge = LocalScrollEdgeState.current
+    val thresholdPx = with(LocalDensity.current) { TopBarMaterialThreshold.toPx() }
     val material = LocalTopBarMaterial.current
         ?: rememberTopBarMaterialState {
-            state.listScrolled || overScrollState.offset < 0f
+            // 列表滚过阈值，或内容不足一屏被向上顶出边缘（与全站判据同一支）
+            state.listScrolled || pageEdge?.isUnderEdge(thresholdPx) == true
         }
     // 无材质档：搜索框本来就没有玻璃，恒定 0
     val glassAlpha: () -> Float = if (glassDisabled) NoGlassAlpha else material.alpha
@@ -136,6 +145,7 @@ internal fun SettingsSearchHeader(
 internal enum class SettingsSearchGroup(val label: L10n) {
     Schedule(SettingsStr.scheduleSettings),
     Reminder(SettingsStr.courseReminder),
+    AiFeatures(SettingsStr.aiFeatures),
     Widget(SettingsStr.homeScreenWidget),
     Personalization(SettingsStr.appPreferences),
     ImportExport(SettingsStr.importExport),
@@ -231,7 +241,7 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
             summary = ReminderStr.preClassReminderSummary(),
         )
     )
-    add(entry(reminder, ReminderStr.reminderLeadTime(), AppRoute.CourseReminder))
+    add(entry(reminder, ReminderStr.preClassSettings(), AppRoute.CourseReminder))
     add(
         entry(
             reminder, ReminderStr.nextDayReminder(), AppRoute.CourseReminder,
@@ -246,6 +256,7 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
         )
     )
     add(entry(reminder, ReminderStr.reminderTiming(), AppRoute.CourseReminder))
+    add(entry(reminder, ReminderStr.sectionAppearance(), AppRoute.CourseReminder))
     add(
         entry(
             reminder, ReminderStr.autoDnd(), AppRoute.CourseReminder,
@@ -262,10 +273,45 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
         )
     )
 
+    // ── AI 功能 ──
+    val ai = SettingsSearchGroup.AiFeatures
+    add(entry(ai, SettingsStr.aiFeatures(), AppRoute.AiFeatures))
+    add(entry(ai, AiStr.freeQuota(), AppRoute.AiFeatures))
+    add(entry(ai, AiStr.providerLabel(), AppRoute.AiFeatures, section = AiStr.byokSection()))
+    add(entry(ai, AiStr.byokBaseUrl(), AppRoute.AiFeatures, section = AiStr.byokSection()))
+    add(entry(ai, AiStr.byokModel(), AppRoute.AiFeatures, section = AiStr.byokSection()))
+    add(entry(ai, AiStr.byokApiKey(), AppRoute.AiFeatures, section = AiStr.byokSection()))
+    add(entry(ai, AiStr.testConnection(), AppRoute.AiFeatures, section = AiStr.byokSection()))
+    add(
+        entry(
+            ai, AiStr.entryShrink(), AppRoute.CourseReminder,
+            summary = AiStr.entryShrinkSummary(), section = AiStr.features(),
+        )
+    )
+    add(
+        entry(
+            ai, AiStr.entryEduImport(), AppRoute.AiEduUrlEntry,
+            summary = AiStr.entryEduImportSummary(), section = AiStr.features(),
+        )
+    )
+    add(
+        entry(
+            ai, AiStr.entryTextImport(), AppRoute.AiImport,
+            summary = AiStr.entryTextImportSummary(), section = AiStr.features(),
+        )
+    )
+    add(
+        entry(
+            ai, McpStr.entry(), AppRoute.McpService,
+            summary = McpStr.entrySummary(),
+        )
+    )
+
     // ── 桌面小部件 ──
     val widget = SettingsSearchGroup.Widget
     add(entry(widget, SettingsStr.homeScreenWidget(), AppRoute.WidgetIntro))
-    add(entry(widget, SettingsStr.addToHomeScreen(), AppRoute.WidgetIntro))
+    add(entry(widget, AboutStr.widgetLayoutTitle(), AppRoute.WidgetIntro))
+    add(entry(widget, SchedStr.customize(), AppRoute.WidgetIntro))
 
     // ── 应用个性化 ──
     val personalization = SettingsSearchGroup.Personalization
@@ -280,7 +326,7 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
         )
     )
     add(entry(personalization, PreferenceStr.appMaterialEffect(), AppRoute.PreferenceSettings))
-    add(entry(personalization, PreferenceStr.trueProgressiveBlur(), AppRoute.PreferenceSettings))
+    add(entry(personalization, PreferenceStr.progressiveBlurStyle(), AppRoute.PreferenceSettings))
     add(
         entry(
             personalization, PreferenceStr.superIslandGlow(), AppRoute.PreferenceSettings,
@@ -288,6 +334,12 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
         )
     )
     val appSettingsSection = PreferenceStr.appSettings()
+    add(
+        entry(
+            personalization, PreferenceStr.mainUiStyle(), AppRoute.PreferenceSettings,
+            summary = PreferenceStr.mainUiStyleSummary(), section = appSettingsSection,
+        )
+    )
     add(
         entry(
             personalization, PreferenceStr.defaultHomepage(), AppRoute.PreferenceSettings,
@@ -310,6 +362,12 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
         entry(
             personalization, PreferenceStr.hideFromRecents(), AppRoute.PreferenceSettings,
             summary = PreferenceStr.hideFromRecentsSummary(), section = appSettingsSection,
+        )
+    )
+    add(
+        entry(
+            personalization, PreferenceStr.showWeather(), AppRoute.PreferenceSettings,
+            summary = PreferenceStr.showWeatherSummary(), section = appSettingsSection,
         )
     )
     val dataSourceSection = PreferenceStr.dataSources()
@@ -412,6 +470,12 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
             summary = BackupStr.exportToWearableSummary(), section = exportSection,
         )
     )
+    add(
+        entry(
+            importExport, BackupStr.exportToWatch(), AppRoute.ImportExport,
+            summary = BackupStr.exportToWatchSummary(), section = exportSection,
+        )
+    )
 
     // ── 备份与同步 ──
     val backup = SettingsSearchGroup.Backup
@@ -419,8 +483,26 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
     add(entry(backup, SettingsStr.scheduleBackup(), AppRoute.ScheduleBackup))
     add(
         entry(
+            backup, BackupStr.targetSection(), AppRoute.ScheduleBackup,
+            section = backupSection,
+        )
+    )
+    add(
+        entry(
             backup, BackupStr.webDavBackup(), AppRoute.WebDavSettings,
             summary = BackupStr.webDavBackupSummary(), section = backupSection,
+        )
+    )
+    add(
+        entry(
+            backup, BackupStr.backupFolder(), AppRoute.ScheduleBackup,
+            section = BackupStr.otherOperations(),
+        )
+    )
+    add(
+        entry(
+            backup, BackupStr.restoreFromFile(), AppRoute.ScheduleBackup,
+            section = BackupStr.otherOperations(),
         )
     )
 
@@ -428,6 +510,36 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
     val update = SettingsSearchGroup.Update
     add(entry(update, SettingsStr.updateSettings(), AppRoute.UpdateSettings))
     add(entry(update, AboutStr.checkForUpdates(), AppRoute.UpdateSettings))
+    add(entry(update, AboutStr.updateViaStore(), AppRoute.UpdateSettings))
+    add(
+        entry(
+            update, ChromeStr.updatePreferencesTitle(), AppRoute.UpdatePreferences,
+        )
+    )
+    add(
+        entry(
+            update, AboutStr.updateChannel(), AppRoute.UpdatePreferences,
+            section = ChromeStr.updatePreferencesTitle(),
+        )
+    )
+    add(
+        entry(
+            update, AboutStr.downloadSource(), AppRoute.UpdatePreferences,
+            summary = AboutStr.downloadSourceSummary(), section = ChromeStr.updatePreferencesTitle(),
+        )
+    )
+    add(
+        entry(
+            update, AboutStr.autoCheckUpdates(), AppRoute.UpdatePreferences,
+            summary = AboutStr.autoCheckUpdatesSummary(), section = ChromeStr.updatePreferencesTitle(),
+        )
+    )
+    add(
+        entry(
+            update, AboutStr.updateReminder(), AppRoute.UpdatePreferences,
+            summary = AboutStr.updateReminderSummary(), section = ChromeStr.updatePreferencesTitle(),
+        )
+    )
 
     // ── 关于应用 ──
     val about = SettingsSearchGroup.About
@@ -437,12 +549,45 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = buildList {
     add(entry(about, AboutStr.changelog(), AppRoute.Changelog))
     add(entry(about, AboutStr.license(), AppRoute.License))
     add(entry(about, AboutStr.privacyPolicy(), AppRoute.PrivacyPolicy))
+    add(entry(about, AboutStr.specialThanks(), AppRoute.About))
 
     // ── 捐赠支持 ──
     add(entry(SettingsSearchGroup.Donate, SettingsStr.destAppreciate(), AppRoute.AppreciateAuthor))
 
     // ── 问题反馈 ──
-    add(entry(SettingsSearchGroup.Feedback, SettingsStr.destCommunication(), AppRoute.Communication))
+    val feedback = SettingsSearchGroup.Feedback
+    add(entry(feedback, SettingsStr.destCommunication(), AppRoute.Communication))
+    add(
+        entry(
+            feedback, AboutStr.joinGroup(), AppRoute.Communication,
+            summary = AboutStr.joinGroupSummary(), section = AboutStr.contactUs(),
+        )
+    )
+    add(
+        entry(
+            feedback, AboutStr.joinChannel(), AppRoute.Communication,
+            summary = AboutStr.joinChannelSummary(), section = AboutStr.contactUs(),
+        )
+    )
+    add(
+        entry(
+            feedback, AboutStr.feedbackForm(), AppRoute.Feedback,
+            summary = AboutStr.feedbackFormSummary(), section = AboutStr.feedbackSuggestions(),
+        )
+    )
+    add(
+        entry(
+            feedback, AboutStr.feedbackOnGitHub(), AppRoute.Feedback,
+            section = AboutStr.feedbackSuggestions(),
+        )
+    )
+    add(
+        entry(
+            feedback, AboutStr.featureProgressTitle(), AppRoute.FeedbackRoadmap,
+            section = AboutStr.featureProgress(),
+        )
+    )
+    add(entry(feedback, FeedbackStr.historyTitle(), AppRoute.FeedbackHistory))
 }
 
 /**
@@ -616,6 +761,7 @@ private fun SettingsSearchGroupIcon(group: SettingsSearchGroup) {
     when (group) {
         SettingsSearchGroup.Schedule -> ScheduleSettingsIcon()
         SettingsSearchGroup.Reminder -> CourseReminderIcon()
+        SettingsSearchGroup.AiFeatures -> AiFeaturesIcon()
         SettingsSearchGroup.Widget -> HomeScreenWidgetIcon()
         SettingsSearchGroup.Personalization -> PersonalizationIcon()
         SettingsSearchGroup.ImportExport -> ImportExportIcon()

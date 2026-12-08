@@ -7,6 +7,7 @@ import com.haooz.chedule.data.platform.HttpService
 import com.haooz.chedule.data.platform.HttpTimeouts
 import com.haooz.chedule.data.platform.NexioLog
 import com.haooz.chedule.data.platform.createHttpService
+import com.haooz.chedule.data.platform.displayText
 import com.haooz.chedule.data.platform.ioDispatcher
 import com.haooz.chedule.data.platform.synchronizedOn
 import com.haooz.chedule.data.repo.CourseRepository
@@ -26,7 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonArray
@@ -34,21 +35,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-// ════════════════════════════════════════════════════════════════════════
-//  课表备份 —— 单文件全包
-//
-//  1. [SyncManager]    手动备份/恢复：驱动 WebDAV 上传/下载，并暴露可观察状态
-//  2. [WebDavManager]  WebDAV：账号配置、上传、下载、远端文件列表、删除
-//
-//  两者共用 [CourseRepository.exportAllPreferences] / `importAllPreferences` 全量
-//  序列化入口，备份格式由它们决定；格式改动只需看那两处。
-//
-//  ⚠ 数据兼容红线：prefs 文件名 `webdav_config` 与原 4 个键名、备份 JSON 字段名逐字未变；
-//  `Authorization` / `Depth` 头 / 状态码分支（2xx / 401 / 403 / 404 / 405）/
-//  `MKCOL` 重试次数（2 次）与退避（1s、2s）保持原语义，超时 connect 10s / read 30s。
-//  目录请求统一补尾斜杠，并显式发送标准 PROPFIND 请求体（服务端兼容性所需）。
-//  唯一可观测差异：失败文案不含 reason phrase，为「服务器返回: <code>」。
-// ════════════════════════════════════════════════════════════════════════
+// 课表备份：SyncManager 负责手动备份/恢复状态，WebDavManager 负责 WebDAV 传输。
+// 备份格式由全量序列化入口决定；prefs 键名与备份字段须保持兼容。
 
 // ── 1. 同步管理器 ───────────────────────────────────────────
 
@@ -95,10 +83,10 @@ class SyncManager private constructor() {
     }
 
     suspend fun backupNow(): SyncOperationState {
-        val mgr = webDavManager ?: return SyncOperationState.Error("未初始化")
-        val repo = repository ?: return SyncOperationState.Error("未初始化")
-        if (!mgr.isConfigured()) return SyncOperationState.Error("请先配置 WebDAV 服务器")
-        if (_syncState.value is SyncOperationState.Running) return SyncOperationState.Error("正在执行操作，请稍候")
+        val mgr = webDavManager ?: return SyncOperationState.Error(displayText("未初始化", "Not initialized", "未初始化", "未初始化", "未初期化"))
+        val repo = repository ?: return SyncOperationState.Error(displayText("未初始化", "Not initialized", "未初始化", "未初始化", "未初期化"))
+        if (!mgr.isConfigured()) return SyncOperationState.Error(displayText("请先配置 WebDAV 服务器", "Please configure the WebDAV server first", "請先設定 WebDAV 伺服器", "請先設定 WebDAV 伺服器", "先に WebDAV サーバーを設定してください"))
+        if (_syncState.value is SyncOperationState.Running) return SyncOperationState.Error(displayText("正在执行操作，请稍候", "An operation is in progress, please wait", "正在執行操作，請稍候", "正在執行操作，請稍候", "操作中です。しばらくお待ちください"))
 
         _syncState.value = SyncOperationState.Running
         NexioLog.d(TAG, "Starting backup...")
@@ -118,7 +106,7 @@ class SyncManager private constructor() {
                 }
             }
         } catch (e: Exception) {
-            _syncState.value = SyncOperationState.Error("备份异常: ${e.message}")
+            _syncState.value = SyncOperationState.Error("${displayText("备份异常", "Backup error", "備份異常", "備份異常", "バックアップエラー")}: ${e.message}")
             NexioLog.e(TAG, "Backup exception", e)
         }
 
@@ -126,10 +114,10 @@ class SyncManager private constructor() {
     }
 
     suspend fun restoreNow(): SyncOperationState {
-        val mgr = webDavManager ?: return SyncOperationState.Error("未初始化")
-        val repo = repository ?: return SyncOperationState.Error("未初始化")
-        if (!mgr.isConfigured()) return SyncOperationState.Error("请先配置 WebDAV 服务器")
-        if (_syncState.value is SyncOperationState.Running) return SyncOperationState.Error("正在执行操作，请稍候")
+        val mgr = webDavManager ?: return SyncOperationState.Error(displayText("未初始化", "Not initialized", "未初始化", "未初始化", "未初期化"))
+        val repo = repository ?: return SyncOperationState.Error(displayText("未初始化", "Not initialized", "未初始化", "未初始化", "未初期化"))
+        if (!mgr.isConfigured()) return SyncOperationState.Error(displayText("请先配置 WebDAV 服务器", "Please configure the WebDAV server first", "請先設定 WebDAV 伺服器", "請先設定 WebDAV 伺服器", "先に WebDAV サーバーを設定してください"))
+        if (_syncState.value is SyncOperationState.Running) return SyncOperationState.Error(displayText("正在执行操作，请稍候", "An operation is in progress, please wait", "正在執行操作，請稍候", "正在執行操作，請稍候", "操作中です。しばらくお待ちください"))
 
         _syncState.value = SyncOperationState.Running
         NexioLog.d(TAG, "Starting restore...")
@@ -149,7 +137,7 @@ class SyncManager private constructor() {
                 }
             }
         } catch (e: Exception) {
-            _syncState.value = SyncOperationState.Error("恢复异常: ${e.message}")
+            _syncState.value = SyncOperationState.Error("${displayText("恢复异常", "Restore error", "還原異常", "還原異常", "復元エラー")}: ${e.message}")
             NexioLog.e(TAG, "Restore exception", e)
         }
 
@@ -171,11 +159,7 @@ class WebDavManager(
 
     private val configPrefs = AppStorage.store("webdav_config")
 
-    /**
-     * ⚠ 超时与迁移前一致：connect 10s / read 30s；不设整体 callTimeout。
-     *
-     * `internal var` 是为了让测试注入假实现，锁住请求形状（WebDAV 无法本地起真服务器）。
-     */
+    /** 超时对齐迁移前：connect 10s / read 30s，不设整体 callTimeout；internal 便于测试注入假实现。 */
     internal var http: HttpService = createHttpService(
         HttpTimeouts(connectSeconds = 10, readSeconds = 30),
     )
@@ -185,7 +169,7 @@ class WebDavManager(
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_USERNAME = "username"
         private const val KEY_PASSWORD = "password"
-        /** 新增键（2026-10-17 自定义路径）；老用户没这个键 → 走 [DEFAULT_REMOTE_PATH]。 */
+        /** 自定义路径键；老用户无此键时走 [DEFAULT_REMOTE_PATH]。 */
         private const val KEY_REMOTE_PATH = "remote_path"
         private const val KEY_LAST_SYNC_TIME = "last_sync_time"
         private const val BACKUP_FILE_PREFIX = "backup_"
@@ -194,12 +178,7 @@ class WebDavManager(
         /** 从未设置过路径时的兜底值：迁移前的两级目录，保证老用户的云端备份还能读到。 */
         const val DEFAULT_REMOTE_PATH = "NexioSchedule/backups"
 
-        /**
-         * 标准 PROPFIND 请求体。
-         *
-         * ⚠ 早期实现不带 body：坚果云/Nextcloud 能接受，但 IIS、部分 NAS 会直接 400，
-         * 且无法拿到 `getlastmodified` 等属性。显式声明 `prop` 是兼容性最好的写法。
-         */
+        /** 标准 PROPFIND 请求体：显式声明 prop，避免部分 NAS 返回 400。 */
         private val PROPFIND_BODY = """
             <?xml version="1.0" encoding="utf-8"?>
             <d:propfind xmlns:d="DAV:">
@@ -212,12 +191,7 @@ class WebDavManager(
             </d:propfind>
         """.trimIndent()
 
-        /**
-         * 提取 `<...:href>` 的文本。
-         *
-         * ⚠ 命名空间前缀**不一定是 D**：默认命名空间（`<href>`）、`d:`、`lp1:`、`ns0:`
-         * 都出现过。只匹配 `D:href` 会让这些服务端的备份列表恒为空（看起来像没有恢复入口）。
-         */
+        /** 提取 `<...:href>` 文本：命名空间前缀不限于 d，多种前缀都出现过。 */
         private val HREF_REGEX = Regex(
             """<(?:[A-Za-z_][\w.-]*:)?href\b[^>]*>\s*([^<]+?)\s*</(?:[A-Za-z_][\w.-]*:)?href\s*>""",
             RegexOption.IGNORE_CASE,
@@ -237,13 +211,8 @@ class WebDavManager(
         set(value) = configPrefs.edit { putString(KEY_PASSWORD, value) }
 
     /**
-     * 远端备份目录，相对 [serverUrl]，可任意层级、任意名字，例如 `我的网盘/课表备份`。
-     *
-     * - 空串 = 直接放在服务器根目录（部分网盘不允许，此时填一个已存在的子目录即可）。
-     * - 从未设置过 → [DEFAULT_REMOTE_PATH]，老用户的备份位置不变。
-     *
-     * ⚠ 目录名只是「放在哪」，**不构成任何约束**：备份一律只按文件名
-     *   `backup_<时间戳>.json` 识别（见 [listBackups]），目录叫什么都能读回来。
+     * 远端备份目录，相对 [serverUrl]；空串表示根目录，未设置过走 [DEFAULT_REMOTE_PATH]。
+     * 备份只按文件名识别，目录名不构成读取约束。
      */
     var remotePath: String
         get() = if (configPrefs.contains(KEY_REMOTE_PATH)) {
@@ -272,13 +241,7 @@ class WebDavManager(
 
     // ============ WebDAV 基础操作 ============
 
-    /**
-     * 目录（collection）URL 统一补尾斜杠。
-     *
-     * ⚠ WebDAV 的集合地址按惯例以 `/` 结尾。很多服务端对不带斜杠的目录返回 301，
-     * 而 OkHttp 会把 301 的 `PROPFIND` 降级成 `GET` —— 于是连接测试误报成功、
-     * 备份列表解析到 HTML 目录页而为空。
-     */
+    /** 集合 URL 补尾斜杠：否则 301 会被 OkHttp 把 PROPFIND 降级成 GET，导致列表解析为空。 */
     private fun collectionUrl(url: String): String = if (url.endsWith("/")) url else "$url/"
 
     private suspend fun propfind(url: String, depth: String): HttpResult = http.request(
@@ -293,41 +256,37 @@ class WebDavManager(
     private fun isDavMultistatus(body: String): Boolean =
         body.isBlank() || body.contains("multistatus", ignoreCase = true)
 
-    /**
-     * 探测**备份目录本身**（不只是服务器根）——自定义路径填错时，这里就要报错，
-     * 而不是等到备份时才炸。
-     */
+    /** 探测备份目录本身，自定义路径填错时立即报错，而非等到备份时。 */
     suspend fun testConnection(): Result<String> = withContext(ioDispatcher) {
         try {
-            val authFail = Result.failure<String>(Exception("认证失败，请检查用户名和密码"))
+            val authFail = Result.failure<String>(Exception(displayText("认证失败，请检查用户名和密码", "Authentication failed. Please check your username and password", "驗證失敗，請檢查使用者名稱與密碼", "驗證失敗，請檢查用戶名稱與密碼", "認証に失敗しました。ユーザー名とパスワードを確認してください")))
             val dir = backupDirUrl()
             val response = propfind(dir, depth = "0")
             when {
                 response.isSuccessful && !isDavMultistatus(response.text) ->
-                    Result.failure(Exception("服务器返回的不是 WebDAV 响应，请确认地址指向 WebDAV 目录"))
-                response.isSuccessful -> Result.success("连接成功")
+                    Result.failure(Exception(displayText("服务器返回的不是 WebDAV 响应，请确认地址指向 WebDAV 目录", "The server did not return a WebDAV response. Please confirm the address points to a WebDAV directory", "伺服器回傳的不是 WebDAV 回應，請確認網址指向 WebDAV 目錄", "伺服器回傳的不是 WebDAV 回應，請確認網址指向 WebDAV 目錄", "サーバーから WebDAV 応答が返されませんでした。アドレスが WebDAV ディレクトリを指していることを確認してください")))
+                response.isSuccessful -> Result.success(displayText("连接成功", "Connection successful", "連線成功", "連接成功", "接続しました"))
                 response.code == 401 -> authFail
-                response.code == 403 -> Result.failure(Exception("无访问权限，请检查账号权限或备份路径"))
+                response.code == 403 -> Result.failure(Exception(displayText("无访问权限，请检查账号权限或备份路径", "Access denied. Please check your account permissions or the backup path", "無存取權限，請檢查帳號權限或備份路徑", "無存取權限，請檢查帳戶權限或備份路徑", "アクセス権限がありません。アカウントの権限またはバックアップ先を確認してください")))
                 // 路径留空（= 直接放根目录）时两者是同一个 URL，没必要再探一次
                 response.code == 404 && collectionUrl(dir) == collectionUrl(serverUrl) ->
-                    Result.success("连接成功（目录将自动创建）")
+                    Result.success(displayText("连接成功（目录将自动创建）", "Connection successful (the directory will be created automatically)", "連線成功（目錄將自動建立）", "連線成功（目錄將自動建立）", "接続成功（ディレクトリは自動的に作成されます）"))
                 response.code == 404 -> {
-                    // 404 可能是「路径还没建」，也可能是「服务器地址根本不对」——
-                    // 再探一次根目录把两者分开，否则地址错了也会报「连接成功」。
+                    // 再探根目录，区分「路径未建」与「地址错误」。
                     val root = propfind(serverUrl, depth = "0")
                     when {
                         root.isSuccessful || root.code == 404 || root.code == 405 ->
-                            Result.success("连接成功（目录将自动创建）")
+                            Result.success(displayText("连接成功（目录将自动创建）", "Connection successful (the directory will be created automatically)", "連線成功（目錄將自動建立）", "連線成功（目錄將自動建立）", "接続成功（ディレクトリは自動的に作成されます）"))
                         root.code == 401 -> authFail
-                        // ⚠ reason phrase 在 HttpResult 里没有对应物，故省略
-                        else -> Result.failure(Exception("服务器返回: ${root.code}"))
+                        // HttpResult 无 reason phrase，故省略
+                        else -> Result.failure(Exception("${displayText("服务器返回", "Server returned", "伺服器回傳", "伺服器返回", "サーバーが返した値")}: ${root.code}"))
                     }
                 }
-                // ⚠ reason phrase 在 HttpResult 里没有对应物，故省略
-                else -> Result.failure(Exception("服务器返回: ${response.code}"))
+                // HttpResult 无 reason phrase，故省略
+                else -> Result.failure(Exception("${displayText("服务器返回", "Server returned", "伺服器回傳", "伺服器返回", "サーバーが返した値")}: ${response.code}"))
             }
         } catch (e: Exception) {
-            Result.failure(Exception("连接失败: ${e.message}"))
+            Result.failure(Exception("${displayText("连接失败", "Connection failed", "連線失敗", "連線失敗", "接続に失敗しました")}: ${e.message}"))
         }
     }
 
@@ -357,13 +316,8 @@ class WebDavManager(
     }
 
     /**
-     * 自顶向下逐级确保备份目录存在。
-     *
-     * ⚠ 必须逐级：WebDAV 的 MKCOL **不递归**，父目录不存在时返回 409。迁移前只建两级
-     * 固定目录，自定义路径可以有任意层数，所以这里按段依次建。
-     *
-     * @return 目录是否确认存在。**false 不是致命错误**：部分网盘禁 MKCOL 但允许 PUT，
-     *   调用方仍应尝试写入，由写入结果决定成败。
+     * 逐级确保备份目录存在：MKCOL 不递归，父目录缺失会返回 409。
+     * @return 是否存在；false 非致命，部分网盘禁 MKCOL 但允许 PUT，调用方仍应尝试写入。
      */
     private suspend fun ensureBackupDir(): Boolean {
         for (url in remoteUrlChain()) {
@@ -422,13 +376,13 @@ class WebDavManager(
                 BackupResult.Success(backupId)
             } else {
                 BackupResult.Error(
-                    if (dirReady) "上传备份失败: ${response.code}"
-                    else "上传备份失败: ${response.code}，请确认备份路径存在且有写入权限"
+                    "${displayText("上传备份失败", "Failed to upload backup", "上傳備份失敗", "上傳備份失敗", "バックアップのアップロードに失敗しました")}: ${response.code}" +
+                        if (dirReady) "" else displayText("，请确认备份路径存在且有写入权限", ". Please make sure the backup path exists and is writable", "，請確認備份路徑存在且有寫入權限", "，請確認備份路徑存在且有寫入權限", "。バックアップ先が存在し、書き込み権限があることを確認してください")
                 )
             }
         } catch (e: Exception) {
             NexioLog.e(TAG, "Backup exception", e)
-            BackupResult.Error("备份异常: ${e.message}")
+            BackupResult.Error("${displayText("备份异常", "Backup error", "備份異常", "備份異常", "バックアップエラー")}: ${e.message}")
         }
     }
 
@@ -439,14 +393,14 @@ class WebDavManager(
     ) {
         try {
             val backups = listBackupsResult().getOrElse {
-                return@withContext RestoreResult.Error(it.message ?: "读取云端备份失败")
+                return@withContext RestoreResult.Error(it.message ?: displayText("读取云端备份失败", "Failed to read cloud backup", "讀取雲端備份失敗", "讀取雲端備份失敗", "クラウドバックアップの読み取りに失敗しました"))
             }
             if (backups.isEmpty()) {
-                return@withContext RestoreResult.Error("云端没有备份文件")
+                return@withContext RestoreResult.Error(displayText("云端没有备份文件", "No backup files in the cloud", "雲端沒有備份檔案", "雲端沒有備份檔案", "クラウドにバックアップファイルがありません"))
             }
 
             val latest = backups.maxByOrNull { it.backupId }
-                ?: return@withContext RestoreResult.Error("无法获取最新备份")
+                ?: return@withContext RestoreResult.Error(displayText("无法获取最新备份", "Unable to get the latest backup", "無法取得最新備份", "無法取得最新備份", "最新のバックアップを取得できません"))
 
             val response = http.request(
                 method = "GET",
@@ -466,7 +420,7 @@ class WebDavManager(
                     val data = backupData["data"] as? Map<String, Any> ?: emptyMap()
 
                     if (data.isEmpty()) {
-                        return@withContext RestoreResult.Error("备份数据为空")
+                        return@withContext RestoreResult.Error(displayText("备份数据为空", "Backup data is empty", "備份資料為空", "備份資料為空", "バックアップデータが空です"))
                     }
 
                     repository.importAllPreferences(data)
@@ -475,12 +429,12 @@ class WebDavManager(
                     NexioLog.d(TAG, "Restore succeeded from ${latest.backupTime}")
                     RestoreResult.Success(latest.backupTime)
                 }
-                response.code == 404 -> RestoreResult.Error("备份文件不存在")
-                else -> RestoreResult.Error("下载备份失败: ${response.code}")
+                response.code == 404 -> RestoreResult.Error(displayText("备份文件不存在", "Backup file does not exist", "備份檔案不存在", "備份檔案不存在", "バックアップファイルが存在しません"))
+                else -> RestoreResult.Error("${displayText("下载备份失败", "Failed to download backup", "下載備份失敗", "下載備份失敗", "バックアップのダウンロードに失敗しました")}: ${response.code}")
             }
         } catch (e: Exception) {
             NexioLog.e(TAG, "Restore exception", e)
-            RestoreResult.Error("恢复异常: ${e.message}")
+            RestoreResult.Error("${displayText("恢复异常", "Restore error", "還原異常", "還原異常", "復元エラー")}: ${e.message}")
         }
     }
 
@@ -494,7 +448,10 @@ class WebDavManager(
             )
             if (!response.isSuccessful) {
                 return@withContext Result.failure<Map<String, Any>>(
-                    Exception(if (response.code == 404) "备份文件不存在" else "下载备份失败: ${response.code}")
+                    Exception(
+                        if (response.code == 404) displayText("备份文件不存在", "Backup file does not exist", "備份檔案不存在", "備份檔案不存在", "バックアップファイルが存在しません")
+                        else "${displayText("下载备份失败", "Failed to download backup", "下載備份失敗", "下載備份失敗", "バックアップのダウンロードに失敗しました")}: ${response.code}"
+                    )
                 )
             }
             val body = response.text.ifEmpty { "{}" }
@@ -504,7 +461,7 @@ class WebDavManager(
             }.getOrNull() ?: emptyMap()
             @Suppress("UNCHECKED_CAST")
             val data = root["data"] as? Map<String, Any> ?: emptyMap()
-            if (data.isEmpty()) Result.failure(Exception("备份数据为空")) else Result.success(data)
+            if (data.isEmpty()) Result.failure(Exception(displayText("备份数据为空", "Backup data is empty", "備份資料為空", "備份資料為空", "バックアップデータが空です"))) else Result.success(data)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -514,7 +471,7 @@ class WebDavManager(
     suspend fun restoreBackup(backupId: String, repository: CourseRepository): RestoreResult =
         withContext(ioDispatcher) {
             val data = downloadBackupData(backupId).getOrElse {
-                return@withContext RestoreResult.Error(it.message ?: "下载备份失败")
+                return@withContext RestoreResult.Error(it.message ?: displayText("下载备份失败", "Failed to download backup", "下載備份失敗", "下載備份失敗", "バックアップのダウンロードに失敗しました"))
             }
             try {
                 repository.importAllPreferences(data)
@@ -523,7 +480,7 @@ class WebDavManager(
                 RestoreResult.Success(BackupInfo(backupId, "").backupTime)
             } catch (e: Exception) {
                 NexioLog.e(TAG, "Restore exception", e)
-                RestoreResult.Error("恢复异常: ${e.message}")
+                RestoreResult.Error("${displayText("恢复异常", "Restore error", "還原異常", "還原異常", "復元エラー")}: ${e.message}")
             }
         }
 
@@ -532,18 +489,13 @@ class WebDavManager(
     /** 只要列表本身；失败时按「空列表」处理，调用方拿不到失败原因。 */
     suspend fun listBackups(): List<BackupInfo> = listBackupsResult().getOrDefault(emptyList())
 
-    /**
-     * 列出云端备份，并保留失败原因。
-     *
-     * 备份中心用它区分「目录确实是空的」和「请求失败/认证失败」——
-     * 两者都返回空列表时，用户只会看到「暂无备份记录」，误以为 WebDAV 没有恢复入口。
-     */
+    /** 列出云端备份并保留失败原因，供 UI 区分「空目录」与「请求/认证失败」。 */
     suspend fun listBackupsResult(): Result<List<BackupInfo>> = withContext(ioDispatcher) {
         try {
             val response = propfind(backupDirUrl(), depth = "1")
             if (!response.isSuccessful) {
                 return@withContext Result.failure(
-                    Exception("服务器返回: ${response.code}")
+                    Exception("${displayText("服务器返回", "Server returned", "伺服器回傳", "伺服器返回", "サーバーが返した値")}: ${response.code}")
                 )
             }
             if (!isDavMultistatus(response.text)) {
@@ -597,11 +549,8 @@ internal fun basicAuthHeader(username: String, password: String): String =
     "Basic " + Base64.encode("$username:$password".encodeToByteArray())
 
 /**
- * 归一化用户填写的远端路径：去首尾斜杠、合并重复斜杠、顺手剥掉误粘贴的完整 URL。
- *
- * ⚠ 空串是**合法值**（= 服务器根目录），所以这里不把空串兜底成默认路径 ——
- * 兜底放在 [WebDavManager.remotePath] 的读取侧按「键是否存在」判断，
- * 否则用户就永远没法选「直接放根目录」了。
+ * 归一化远端路径：去首尾斜杠、合并重复斜杠、剥掉误粘贴的完整 URL。
+ * 空串是合法值（服务器根目录），默认路径兜底放在读取侧按键是否存在判断。
  */
 fun normalizeRemotePath(raw: String): String {
     var value = raw.trim()
@@ -633,12 +582,8 @@ fun resolveWebDavDirUrl(serverUrl: String, remotePath: String): String {
 private const val HEX_DIGITS = "0123456789ABCDEF"
 
 /**
- * 对单个路径段做百分号编码，保留 RFC 3986 的 unreserved 字符。
- *
- * ⚠ 不能直接用平台 API：`java.net.URLEncoder` 是 JVM 专有，iOS 侧没有对应物，
- * 而 Kotlin 的 String 在 Native 上也不暴露 `stringByAddingPercentEncoding…`。
- *
- * 已是合法 `%XX` 的三字符序列**不二次编码**（用户可能自己粘了编码后的路径）。
+ * 对路径段做百分号编码，保留 RFC 3986 unreserved 字符；跨平台故不用平台 API。
+ * 已是 `%XX` 的序列不二次编码。
  */
 internal fun encodePathSegment(segment: String): String {
     val bytes = segment.encodeToByteArray()
@@ -874,8 +819,7 @@ fun validateFullScheduleBackupStructure(data: Map<String, Any>): List<String> {
     data.keys.asSequence()
         .filter {
             it.startsWith("schedule_") && it != "schedule_names" && it != "schedule_folders" &&
-                // ⚠ schedule_folder_map 是已无引用的老版本遗留键，但仍留在老用户 prefs 里、
-                // 会被原样导出：这里必须豁免，否则用户连自己的备份都恢复不了。
+                // schedule_folder_map 是老版本遗留键，需豁免以兼容老用户备份。
                 it != "schedule_folder_map" &&
                 !it.startsWith("schedule_time_config_")
         }
@@ -884,9 +828,7 @@ fun validateFullScheduleBackupStructure(data: Map<String, Any>): List<String> {
                 "Invalid full schedule backup: setting belongs to an unknown schedule"
             }
         }
-    // ⚠ 「绑定到已删除课表的时间配置」不是损坏，是正常残留：删课表清的是 `schedule_{名}_*`，
-    // 绑定键 `schedule_time_config_{名}` 没被一起清掉。旧校验会因此拒绝恢复用户的备份，
-    // 故这里只做「格式合理」检查（非空、不含分隔符歧义），不要求名字已知。
+    // 时间配置绑定名可能指向已删课表（正常残留），故只校验格式、不要求名字已知。
     data.keys.asSequence()
         .filter { it.startsWith("schedule_time_config_") }
         .map { it.removePrefix("schedule_time_config_") }

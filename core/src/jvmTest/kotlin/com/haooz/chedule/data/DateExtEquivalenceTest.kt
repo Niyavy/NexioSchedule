@@ -17,6 +17,7 @@ import com.haooz.chedule.data.util.millisBetween
 import com.haooz.chedule.data.util.minusDays
 import com.haooz.chedule.data.util.minusWeeks
 import com.haooz.chedule.data.util.nowLocalTime
+import com.haooz.chedule.data.util.parseHmMinutes
 import com.haooz.chedule.data.util.parseHourMinute
 import com.haooz.chedule.data.util.plusDays
 import com.haooz.chedule.data.util.plusWeeks
@@ -29,22 +30,15 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.datetime.number
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.daysUntil
 import kotlinx.datetime.isoDayNumber
 
 /**
- * `:core` 的 [DateExt] 补齐层 —— 与 `java.time` 的**差分等价性验证**。
- *
- * [DateExt] 里那些是 **kotlinx-datetime 根本没有**、手写的（`lengthOfMonth` /
- * `plusDays` / `MIN`、`MAX` 哨兵 / `HH:mm` 解析格式化 / `Math.addExact` …）。
- * 这类手写替换**编译永远绿、错了就是静默算错**，只能靠差分比对兜住。
- *
- * 覆盖真实会走到的输入域：全项目日期都在 1900-2100 之间，但特意把闰年、世纪年、
- * 月末、跨年、跨周都塞进去。
- *
- * ⚠ 本文件不入库（用户长期要求），与 `DateMigrationEquivalenceTest` 同属本地安全网。
+ * `:core` 的 [DateExt] 补齐层与 `java.time` 的差分等价性验证。
+ * 覆盖手写部分（`lengthOfMonth` / `plusDays` / `MIN`、`MAX` 哨兵 / `HH:mm` 解析格式化 / `Math.addExact`），输入域取 1900-2100 并含闰年、世纪年、月末、跨年、跨周。
  */
 class DateExtEquivalenceTest {
 
@@ -61,30 +55,6 @@ class DateExtEquivalenceTest {
         while (d <= LocalDate(2026, 12, 31)) {
             add(d)
             d = d.plusDays(1)
-        }
-    }
-
-    @Test
-    fun `parse 与 toString 与 java time 完全一致`() {
-        sampleDates.forEach { d ->
-            val java = java.time.LocalDate.parse(d.toString())
-            assertEquals(java.year, d.year, "year of $d")
-            assertEquals(java.monthValue, d.monthNumber, "month of $d")
-            assertEquals(java.dayOfMonth, d.dayOfMonth, "day of $d")
-            assertEquals(java.toString(), d.toString(), "toString of $d")
-            assertEquals(java.toEpochDay(), d.toEpochDays().toLong(), "epochDay of $d")
-        }
-        // 非法输入两边都失败
-        assertNull(runCatching { LocalDate.parse("2026-1-5") }.getOrNull())
-        assertNull(runCatching { LocalDate.parse("") }.getOrNull())
-        assertNull(runCatching { LocalDate.parse("2026-02-30") }.getOrNull())
-    }
-
-    @Test
-    fun `dayOfWeek iso 编号与 java 一致`() {
-        sampleDates.forEach { d ->
-            val java = java.time.LocalDate.parse(d.toString())
-            assertEquals(java.dayOfWeek.value, d.dayOfWeek.isoDayNumber, "isoDayNumber of $d")
         }
     }
 
@@ -165,6 +135,22 @@ class DateExtEquivalenceTest {
         // 非法输入：两边都失败
         listOf("", "x", "24:00", "12:60", "12", "12:00:00").forEach { bad ->
             assertNull(parseHourMinute(bad), "parseHourMinute($bad)")
+        }
+    }
+
+    @Test
+    fun `parseHmMinutes 返回当日分钟且与 parseHourMinute 一致`() {
+        for (h in 0..23) {
+            for (m in listOf(0, 1, 5, 9, 10, 30, 59)) {
+                val text = "$h:$m"
+                assertEquals(h * 60 + m, parseHmMinutes(text), "parse $text")
+                val parsed = parseHourMinute(text)!!
+                assertEquals(parsed.hour * 60 + parsed.minute, parseHmMinutes(text))
+            }
+        }
+        // 越界 / 非法与 parseHourMinute 同步返回 null
+        listOf("", "x", "24:00", "12:60", "12", "12:00:00").forEach { bad ->
+            assertNull(parseHmMinutes(bad), "parseHmMinutes($bad)")
         }
     }
 

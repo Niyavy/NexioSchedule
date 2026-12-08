@@ -1,6 +1,6 @@
 package com.haooz.chedule.ui.activities.setting
 
-// ⚠ 本文件不得出现 android.* / androidx.activity / androidx.core；平台能力做成注入参数。
+// 本文件不引入 android.* / androidx.activity / androidx.core；平台能力做成注入参数。
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,6 +91,7 @@ import com.haooz.chedule.viewmodel.ScheduleViewModel
 import com.haooz.chedule.viewmodel.SettingsViewModel
 import com.haooz.chedule.viewmodel.ShiftViewModel
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
+import kotlinx.datetime.number
 import kotlinx.datetime.LocalDate
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -114,8 +116,8 @@ import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.checkboxpreference.CheckboxLocation
 import com.haooz.nexioui.checkboxpreference.CheckboxPreference
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.softglass.backdrop.GlassBackdrop
 import androidx.compose.ui.graphics.Color as ComposeColor
 
@@ -127,7 +129,7 @@ internal fun parseDate(dateStr: String): Triple<Int, Int, Int> {
     } catch (_: Exception) {
         // kotlinx-datetime 替代 JVM 的 java.util.Calendar
         val d = todayLocalDate()
-        Triple(d.year, d.monthNumber, d.dayOfMonth)
+        Triple(d.year, d.month.number, d.day)
     }
 }
 
@@ -436,7 +438,7 @@ fun SettingsScreen(
     showWidgetEntry: Boolean = true,
     /**
      * 是否显示「排班模式」入口。
-     * ⚠ 传 false 时 `isShiftMode` 必为 false，只需挡「进入」两处，「退出」也一并挡掉以防状态被外部置起。
+     * 传 false 时 isShiftMode 必为 false；进入与退出两处都挡，防止状态被外部置起。
      */
     /** 非 null 时入口交给平板右栏局部栈；手机端走全局路由。 */
     onOpenRoute: ((AppRoute) -> Unit)? = null,
@@ -446,6 +448,8 @@ fun SettingsScreen(
     showSearch: Boolean = true,
     /** 直接指定列表顶部内边距。 */
     listTopPaddingOverride: Dp? = null,
+    /** 由外壳持有，滚动中给采样层补录用 */
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val totalWeeks by viewModel.totalWeeks.collectAsState()
     val currentWeek by viewModel.currentWeek.collectAsState()
@@ -506,7 +510,6 @@ fun SettingsScreen(
     Scaffold(
         topBar = {}
     ) { paddingValues ->
-        val listState = rememberLazyListState()
         // 折叠高度在布局阶段补齐，避免组合期读 currentHeightPx 导致动画每帧重组
         val scrollBehaviorModifier = remember(settingsScrollBehavior) {
             settingsScrollBehavior?.let {
@@ -543,14 +546,12 @@ fun SettingsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(listState, settingsScrollBehavior)
                 .scrollEndHaptic(
                     hapticFeedbackType = HapticFeedbackType.TextHandleMove
                 )
                 .graphicsLayer { alpha = contentAlpha }
-                // 采样连接必须最贴近列表：顺序与备份页 / 节假日页一致。
-                // 反了（nestedScroll 在外、overScroll 在内）会让越界拉伸算进 consumed，
-                // 把 contentOffset 顶成正值，之后要先把这截「还清」材质才亮 —— 就是「滑挺远才出玻璃」。
+                // 顺序固定：scrollEdge 在外、nestedScroll 最贴近列表，与备份页 / 节假日页一致。
                 .then(scrollBehaviorModifier),
             contentPadding = PaddingValues(
                 start = tabletHorizontalPadding,

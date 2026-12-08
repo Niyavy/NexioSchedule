@@ -1,8 +1,7 @@
 package com.haooz.chedule.ui.navigation
 
-import com.haooz.chedule.ui.components.NoopWatchSyncController
-import com.haooz.chedule.ui.components.WatchSyncController
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +22,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -40,6 +41,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -68,6 +71,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.haooz.chedule.ui.glass.ScheduleSoftGlassStyle
 import com.haooz.chedule.data.backup.BackupFileController
 import com.haooz.chedule.data.backup.NoopBackupFileController
 import com.haooz.chedule.data.backup.NoopScheduleFileController
@@ -78,6 +82,7 @@ import com.haooz.chedule.data.model.TimeConfig
 import com.haooz.chedule.data.platform.DiagnosticRecorder
 import com.haooz.chedule.data.platform.FeedbackKind
 import com.haooz.chedule.data.platform.HttpTimeouts
+import com.haooz.chedule.data.platform.NexioLog
 import com.haooz.chedule.data.platform.NoopDiagnosticRecorder
 import com.haooz.chedule.data.platform.NoopReminderController
 import com.haooz.chedule.data.platform.NoopUpdateController
@@ -87,6 +92,7 @@ import com.haooz.chedule.data.platform.createHttpService
 import com.haooz.chedule.data.platform.ioDispatcher
 import com.haooz.chedule.data.platform.showToast
 import com.haooz.chedule.data.repo.CourseRepository
+import com.haooz.chedule.data.util.suspendRunCatching
 import com.haooz.chedule.data.util.todayLocalDate
 import com.haooz.chedule.i18n.BackupStr
 import com.haooz.chedule.i18n.ChromeStr
@@ -98,10 +104,6 @@ import com.haooz.chedule.i18n.McpStr
 import com.haooz.chedule.i18n.SettingsStr
 import com.haooz.chedule.i18n.WeatherStr
 import com.haooz.chedule.ui.activities.AboutScreen
-import com.haooz.chedule.ui.activities.eduimport.AiEduImportScreen
-import com.haooz.chedule.ui.activities.eduimport.AiEduUrlEntryScreen
-import com.haooz.chedule.ui.activities.eduimport.AiEduImportHistoryScreen
-import com.haooz.chedule.ui.activities.eduimport.AiEduPreviewScreen
 import com.haooz.chedule.ui.activities.AiImportScreen
 import com.haooz.chedule.ui.activities.AppreciateAuthorScreen
 import com.haooz.chedule.ui.activities.BackupAndMigrationScreen
@@ -113,8 +115,6 @@ import com.haooz.chedule.ui.activities.CommunicationScreen
 import com.haooz.chedule.ui.activities.CourseManageScreen
 import com.haooz.chedule.ui.activities.CourseReminderScreen
 import com.haooz.chedule.ui.activities.CourseTimeSettingsScreen
-import com.haooz.chedule.ui.activities.eduimport.EduImportUpdater
-import com.haooz.chedule.ui.activities.eduimport.EducationalImportScreen
 import com.haooz.chedule.ui.activities.FeedbackHistoryScreen
 import com.haooz.chedule.ui.activities.FeedbackRoadmapScreen
 import com.haooz.chedule.ui.activities.FeedbackScreen
@@ -122,6 +122,9 @@ import com.haooz.chedule.ui.activities.HolidaySettingsScreen
 import com.haooz.chedule.ui.activities.LicenseScreen
 import com.haooz.chedule.ui.activities.PreferenceSettingsScreen
 import com.haooz.chedule.ui.activities.PrivacyPolicyScreen
+import com.haooz.chedule.ui.activities.ReminderAppearanceHost
+import com.haooz.chedule.ui.activities.ReminderAppearanceLayer
+import com.haooz.chedule.ui.activities.REMINDER_APPEARANCE_MORPH_SPEED
 import com.haooz.chedule.ui.activities.ReminderPermissionRow
 import com.haooz.chedule.ui.activities.ScheduleDataManageMode
 import com.haooz.chedule.ui.activities.TimeConfigCardBounds
@@ -132,47 +135,51 @@ import com.haooz.chedule.ui.activities.UpdatePreferencesScreen
 import com.haooz.chedule.ui.activities.UpdateSettingsScreen
 import com.haooz.chedule.ui.activities.WebDavBottomActionState
 import com.haooz.chedule.ui.activities.WebDavSettingsScreen
-import com.haooz.chedule.ui.activities.eduimport.WebImportScreen
 import com.haooz.chedule.ui.activities.WidgetCustomizeOverlay
 import com.haooz.chedule.ui.activities.WidgetCustomizeRequest
 import com.haooz.chedule.ui.activities.WidgetIntroScreen
+import com.haooz.chedule.ui.activities.eduimport.AiEduImportHistoryScreen
+import com.haooz.chedule.ui.activities.eduimport.AiEduImportScreen
+import com.haooz.chedule.ui.activities.eduimport.AiEduPreviewScreen
+import com.haooz.chedule.ui.activities.eduimport.AiEduUrlEntryScreen
+import com.haooz.chedule.ui.activities.eduimport.EduImportUpdater
+import com.haooz.chedule.ui.activities.eduimport.EducationalImportScreen
+import com.haooz.chedule.ui.activities.eduimport.WebImportScreen
 import com.haooz.chedule.ui.activities.main.RenderSettingsPane
 import com.haooz.chedule.ui.activities.main.SettingsPaneArgs
 import com.haooz.chedule.ui.activities.rememberFeedbackFormState
+import com.haooz.chedule.ui.activities.setting.LocalTabletSettingsPaneChrome
+import com.haooz.chedule.ui.activities.setting.SettingsSearchHeader
+import com.haooz.chedule.ui.activities.setting.rememberSettingsSearchState
 import com.haooz.chedule.ui.activities.weather.SkyPhase
 import com.haooz.chedule.ui.activities.weather.WeatherScreen
 import com.haooz.chedule.ui.activities.weather.skyPhaseOrNow
-import com.haooz.chedule.ui.basic.LiquidGlassDropdownMenu
-import com.haooz.chedule.ui.basic.LiquidGlassDropdownMenuItem
-import com.haooz.chedule.ui.basic.LiquidGlassDropdownShadowPadding
-import com.haooz.nexioui.textbutton.TextButton
-import com.haooz.nexioui.iconbutton.IconButton
+import com.haooz.nexioui.dropdown.MorphDropdownMenu
+import com.haooz.nexioui.dropdown.MorphDropdownMenuItem
+import com.haooz.nexioui.dropdown.MorphDropdownShadowPadding
 import com.haooz.chedule.ui.basic.ShortcutMenu
 import com.haooz.chedule.ui.basic.ShortcutMenuItem
-import com.haooz.nexioui.segmentedcontrol.SegmentedControl
 import com.haooz.chedule.ui.components.DocumentPageScaffold
 import com.haooz.chedule.ui.components.HorizontalPageSwitch
+import com.haooz.chedule.ui.components.NoopWatchSyncController
+import com.haooz.chedule.ui.components.WatchSyncController
 import com.haooz.chedule.ui.components.rememberPageSwitchState
-import com.haooz.chedule.ui.components.text.material.Text as Text
-import com.haooz.nexioui.motion.MORPH_BACKGROUND_SHRINK
-import com.haooz.nexioui.motion.OobeCubicOutEasing
-import com.haooz.nexioui.motion.OobeQuartOutEasing
+import com.haooz.chedule.ui.components.text.material.Text
 import com.haooz.chedule.ui.screens.AiFeaturesScreen
 import com.haooz.chedule.ui.screens.CourseEditScreen
 import com.haooz.chedule.ui.screens.McpServiceScreen
 import com.haooz.chedule.ui.screens.ScheduleSettingsScreen
-import com.haooz.chedule.ui.activities.setting.LocalTabletSettingsPaneChrome
-import com.haooz.chedule.ui.activities.setting.SettingsSearchHeader
 import com.haooz.chedule.ui.screens.TimeConfigEditScreen
-import com.haooz.chedule.ui.activities.setting.rememberSettingsSearchState
 import com.haooz.chedule.ui.theme.AppNexioTheme
 import com.haooz.chedule.ui.theme.rememberAppThemeColors
+import com.haooz.chedule.ui.utils.AppMaterialSettings
 import com.haooz.chedule.ui.utils.LocalForcedDarkTheme
 import com.haooz.chedule.ui.utils.LocalNativeDocumentChrome
 import com.haooz.chedule.ui.utils.MirroredSnapshotBackdrop
 import com.haooz.chedule.ui.utils.NativeDocumentAction
 import com.haooz.chedule.ui.utils.NativeDocumentActionEffect
 import com.haooz.chedule.ui.utils.NativeDocumentOverlayEffect
+import com.haooz.chedule.ui.utils.PredictiveBackAnimation
 import com.haooz.chedule.ui.utils.ShareCodeFetchResult
 import com.haooz.chedule.ui.utils.ShiftModeRequest
 import com.haooz.chedule.ui.utils.ThirdPartySharePayload
@@ -191,18 +198,6 @@ import com.haooz.chedule.viewmodel.scheduleViewModel
 import com.haooz.chedule.viewmodel.settingsViewModel
 import com.haooz.chedule.viewmodel.shiftViewModel
 import com.haooz.chedule.weather.WeatherStore
-import com.haooz.softglass.backdrop.GlassBackdrop
-import com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop
-import com.haooz.softglass.platform.isRenderEffectSupported
-import com.haooz.softglass.shape.addContinuousRoundRect
-import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import com.haooz.nexioui.progressindicator.CircularProgressIndicator
 import com.haooz.nexioui.button.FlatTextButton
 import com.haooz.nexioui.icon.NexioIcons
 import com.haooz.nexioui.icon.extended.Delete
@@ -212,27 +207,49 @@ import com.haooz.nexioui.icon.extended.Ok
 import com.haooz.nexioui.icon.extended.Play
 import com.haooz.nexioui.icon.extended.Refresh
 import com.haooz.nexioui.icon.extended.Update
-import com.haooz.nexioui.topbarmaterial.LocalTopBarMaterial
-import com.haooz.nexioui.topappbar.SharedScrollBehavior
-import com.haooz.nexioui.window.isTabletWidth
-import com.haooz.nexioui.overlaydialog.OverlayDialog
-
-import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.iconbutton.IconButton
+import com.haooz.nexioui.motion.MORPH_BACKGROUND_SCALE_EXIT_MILLIS
+import com.haooz.nexioui.motion.MORPH_BACKGROUND_SCALE_OPEN_MILLIS
+import com.haooz.nexioui.motion.MORPH_BACKGROUND_SHRINK
+import com.haooz.nexioui.motion.MORPH_EXIT_MILLIS
+import com.haooz.nexioui.motion.MORPH_OPEN_MILLIS
+import com.haooz.nexioui.motion.OobeCubicOutEasing
+import com.haooz.nexioui.motion.OobeQuartOutEasing
 import com.haooz.nexioui.navigationback.NavigationBackHandlerFor
-import com.haooz.chedule.ui.utils.PredictiveBackAnimation
+import com.haooz.nexioui.overlaydialog.OverlayDialog
+import com.haooz.nexioui.overlaydialog.overlayDialogBackdrop
+import com.haooz.nexioui.progressindicator.CircularProgressIndicator
+import com.haooz.nexioui.scaffold.Scaffold
+import com.haooz.nexioui.segmentedcontrol.SegmentedControl
+import com.haooz.nexioui.textbutton.TextButton
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.topappbar.SharedScrollBehavior
+import com.haooz.nexioui.topbarmaterial.LocalTopBarMaterial
+import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.softglass.backdrop.GlassBackdrop
+import com.haooz.softglass.backdrop.backdrops.layerBackdrop
+import com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop
+import com.haooz.softglass.platform.isRenderEffectSupported
+import com.haooz.softglass.shape.addContinuousRoundRect
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * 路由宿主的跨平台部分：路由跳转、状态接线、Updater 订阅，平台能力一律参数注入。
- *
- * ⚠ 本文件不能改名 `AppRouteContent.kt`：`:androidApp` 同包已有一个同名文件，两边会生成同一 facade 类 `AppRouteContentKt`，编译期静默通过，但 D8/R8 打 dex 时同名 class 冲突只留一个，本文件路由全部 `NoSuchMethodError`，Android/iOS 都闪退。往 `:ui-shared` 加文件前先查 `:androidApp` 同包有无同名 `.kt`；Android 侧同名包装加 `Android` 前缀（如 `AndroidWebHost`）。
+ * 路由宿主的跨平台部分：路由跳转、状态接线与 Updater 订阅，平台能力全部参数注入。
+ * 本文件不可改名为 `AppRouteContent.kt`：与 `:androidApp` 同包同名会生成同名 facade 类，dex 期 class 冲突导致路由失效。
  */
 
 // ── 路由间共用的结构件 ──
 
 /**
- * 纯文档壳页面：标题 + 返回 + 只消费 scrollBehavior 的正文。
+ * 纯文档壳页面：标题 + 返回 + 仅消费 scrollBehavior 的正文。
  *
- * 这类页面没有平台触点，`:androidApp` 直接调对应路由，不需要额外包装。
+ * 此类页面无平台触点，`:androidApp` 直接调用对应路由，无需额外包装。
  */
 @Composable
 private fun DocumentRoute(
@@ -280,9 +297,9 @@ private fun BoxScope.BottomActionButton(
 }
 
 /**
- * 顶栏刷新按钮：载入中换成转圈，否则是 28dp 图标的玻璃按钮。
+ * 顶栏刷新按钮：载入中显示转圈，否则为 28dp 图标的玻璃按钮。
  *
- * [backdrop] 必须传页面真实采样层 —— 空层渲染出来只是一颗纯色圆，没有玻璃效果。
+ * [backdrop] 须传页面真实采样层，空层只会渲染成纯色圆，没有玻璃效果。
  */
 @Composable
 private fun RefreshTopBarAction(
@@ -297,7 +314,7 @@ private fun RefreshTopBarAction(
     if (loading) {
         Box(
             modifier = Modifier
-                // 转圈比图标小一圈，左移上移做视觉居中
+                // 转圈比图标小一圈，左移上移以视觉居中
                 .offset(x = (-6).dp, y = (-4).dp)
                 .size(40.dp),
             contentAlignment = Alignment.Center,
@@ -322,14 +339,14 @@ private fun RefreshTopBarAction(
 /**
  * 教务导入路由（学校 / 适配器选择）。
  *
- * @param isInFreeformWindow Android 读 `Activity.isInMultiWindowMode`；桌面/iOS 没有自由窗口概念，传 false。
+ * @param isInFreeformWindow Android 读 `Activity.isInMultiWindowMode`；桌面/iOS 传 false。
  */
 @Composable
 fun EducationalImportRoute(
     router: AppRouter,
     isInFreeformWindow: Boolean = false,
 ) {
-    // 进入页面即触发脚本索引更新（原 EducationalImportActivity.onCreate 时机，7 天节流）
+    // 进入页面即触发脚本索引更新，7 天节流一次
     LaunchedEffect(Unit) { EduImportUpdater.startUpdateIfNeeded() }
     val isUpdating by EduImportUpdater.isUpdating.collectAsState()
     val dataVersion by EduImportUpdater.dataVersion.collectAsState()
@@ -340,17 +357,17 @@ fun EducationalImportRoute(
         dataVersion = dataVersion,
         onForceUpdate = { EduImportUpdater.forceUpdate() },
         onFinish = { router.popBack() },
-        // 用路由自己的 router（不用 LocalAppRouter：iOS 原生文档页容器不 provide 它）
+        // 使用路由自带的 router：iOS 原生文档页容器不 provide LocalAppRouter
         onOpenWebImport = { router.navigate(AppRoute.WebImport) },
         onOpenAiImport = { router.navigate(AppRoute.AiEduUrlEntry) },
     )
 }
 
 /**
- * AI 教务导入路由：模型自己读页面 / 打接口 / 写适配脚本。
+ * AI 教务导入路由：由模型读取页面、调用接口并生成适配脚本。
  *
- * 网页宿主与 [WebImportRoute] 同一个契约（[WebHost]），区别是没有现成适配脚本：
- * 脚本由模型现场生成，执行前被沙箱接住，课程一律走本地预览确认。
+ * 网页宿主与 [WebImportRoute] 共用 [WebHost] 契约；脚本由模型现场生成，执行前被沙箱拦截，
+ * 课程统一走本地预览确认。
  */
 @Composable
 fun AiEduImportRoute(
@@ -367,8 +384,7 @@ fun AiEduImportRoute(
 /**
  * AI 教务导入第一步：输入教务网址（平板内嵌右栏，不走全屏）。
  *
- * 确定地址后经 `AiEduUrlHolder` 交给全屏的 [AiEduImportRoute]；
- * 命中本地适配则走现成适配器导入页。
+ * 地址经 `AiEduUrlHolder` 交给全屏的 [AiEduImportRoute]；命中本地适配时走适配器导入页。
  */
 @Composable
 fun AiEduUrlEntryRoute(router: AppRouter) {
@@ -381,9 +397,9 @@ fun AiEduUrlEntryRoute(router: AppRouter) {
 }
 
 /**
- * AI 教务导入的课程预览：确认写入后，预览页与 AI 导入页一起收掉。
+ * AI 教务导入的课程预览：确认写入后，预览页与 AI 导入页一同出栈。
  *
- * 草稿没有参数通道，经 `AiEduPreviewHolder` 带进来（出栈时清空）。
+ * 草稿经 `AiEduPreviewHolder` 传入，出栈时清空。
  */
 @Composable
 fun AiEduPreviewRoute(router: AppRouter) {
@@ -427,9 +443,9 @@ fun WebImportRoute(
 }
 
 /**
- * 关于页路由。版本号 / 应用名 / 应用图标 / 退出应用四个平台值全部参数注入。
+ * 关于页路由。版本号、应用名、应用图标与退出应用四个平台值全部参数注入。
  *
- * Android 从 `packageManager` / `Activity.finishAffinity()` 取，iOS 从 `NSBundle` 取，桌面给常量。
+ * Android 取自 `packageManager` / `Activity.finishAffinity()`，iOS 取自 `NSBundle`，桌面给常量。
  */
 @Composable
 fun AboutRoute(
@@ -441,13 +457,15 @@ fun AboutRoute(
     diagnosticRecorder: DiagnosticRecorder = NoopDiagnosticRecorder,
     appIconShape: Shape = RectangleShape,
 ) {
-    // 平板设置右栏是左栏导航切换的页，不需要自己的返回按钮；手机独立路由才要。
-    // 右栏栈会 provide paneChrome（hostHandlesHorizontalInsets=true），全局路由用默认值。
+    // 平板设置右栏由左栏导航切换，不需要返回按钮；手机独立路由才需要。
+    // 右栏栈 provide 了 paneChrome（hostHandlesHorizontalInsets=true），全局路由用默认值。
     val inTabletPane = LocalTabletSettingsPaneChrome.current.hostHandlesHorizontalInsets
+    val pageBackdrop = rememberLayerBackdrop()
     AboutScreen(
         onBack = { router.popBack() },
         embedded = inTabletPane,
-        liquidGlassBackdrop = rememberLayerBackdrop(),
+        liquidGlassBackdrop = pageBackdrop,
+        dialogBackdrop = overlayDialogBackdrop(pageBackdrop),
         onNavigate = { router.navigate(it) },
         appVersion = appVersion,
         appName = appName,
@@ -461,8 +479,8 @@ fun AboutRoute(
 /** 更新日志路由。 */
 @Composable
 fun ChangelogRoute(router: AppRouter) {
-    // 更新日志常从设置搜索直接跳进来，在 pad 右栏局部栈里是栈底二级页，
-    // 按栈深判断的 showBackButton 此时为 false。它必须始终留返回按钮才能退回设置。
+    // 从设置搜索直接跳入时，本页在 pad 右栏局部栈中是栈底二级页，按栈深判断会隐藏返回按钮；
+    // 此处强制保留返回，才能退回设置。
     val paneChrome = LocalTabletSettingsPaneChrome.current
     CompositionLocalProvider(
         LocalTabletSettingsPaneChrome provides paneChrome.copy(showBackButton = true),
@@ -511,8 +529,8 @@ fun FeedbackRoute(router: AppRouter) {
     DocumentPageScaffold(
         title = FeedbackStr.title(),
         onBack = { router.popBack() },
-        // 类型选择挂在标题下方：顶栏下方的兄弟层，随大标题高度变化上移
-        headerOverlay = { backdrop, scrollBehavior ->
+        // 类型选择挂在标题下方，作为顶栏下的兄弟层随大标题高度上移
+        headerOverlay = { backdrop, _ ->
             if (state.submittedId == null) {
                 SegmentedControl(
                     options = listOf(FeedbackStr.typeBug(), FeedbackStr.typeFeature()),
@@ -525,7 +543,7 @@ fun FeedbackRoute(router: AppRouter) {
             }
         },
         overlay = { backdrop ->
-            // 成功态由页面内的卡片给出口，底部不再压一个提交按钮
+            // 成功态由页内卡片给出出口，底部不再叠加提交按钮
             if (state.submittedId == null) {
                 BottomActionButton(
                     text = if (state.submitting) FeedbackStr.submitting() else FeedbackStr.submit(),
@@ -580,7 +598,7 @@ fun FeedbackRoadmapRoute(router: AppRouter) {
     DocumentPageScaffold(
         title = FeedbackStr.roadmapTitle(),
         onBack = { router.popBack() },
-        headerOverlay = { backdrop, scrollBehavior ->
+        headerOverlay = { backdrop, _ ->
             SegmentedControl(
                 // 0 = 全部，1 = 新功能，2 = Bug 修复
                 options = listOf(
@@ -625,25 +643,23 @@ fun AppreciateAuthorRoute(router: AppRouter) {
 /**
  * 天气详情路由。
  *
- * 零平台触点：数据由 [WeatherStore] 提供（今日卡先落地），定位权限与刷新都在数据层，
- * 本页只画。Android / iOS 都能直接调这一个函数。
+ * 无平台触点：数据由 [WeatherStore] 提供，定位权限与刷新均在数据层，本页只负责绘制。
  */
 @Composable
 fun WeatherRoute(router: AppRouter) {
-    // recordKey 不能省：layerBackdrop 在 recordKey == null 时会每帧把整页录进图层
-    //（滚动时整页画两遍 + 顶栏玻璃每帧重采样）。指纹只需覆盖会让被采样像素变化的东西：
-    // 数据、载入态、主题底色；折叠动画由脚手架自己的 mustRecord 负责。
+    // recordKey 不可省略：为 null 时 layerBackdrop 会每帧录制整页（整页绘制两遍 + 顶栏玻璃重采样）。
+    // 指纹只需覆盖数据、载入态与主题底色；折叠动画由脚手架的 mustRecord 负责。
     val snapshot by WeatherStore.snapshot.collectAsState()
     val loading by WeatherStore.loading.collectAsState()
     val scope = rememberCoroutineScope()
     val refresh: () -> Unit = { scope.launch { WeatherStore.requestRefresh() } }
 
-    // 天气页的主题跟着「时段」走，而不是应用深浅色：白天永远浅色、夜里永远深色。
-    // 每分钟对一次，页面开着跨过日落也能平滑切换。
+    // 天气页主题随时段而非应用深浅色：白天恒浅色、夜间恒深色。
+    // 每分钟对齐一次，跨日落时平滑切换。
     var minuteTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(60_000L)
+            delay(60_000L.milliseconds)
             minuteTick++
         }
     }
@@ -651,7 +667,7 @@ fun WeatherRoute(router: AppRouter) {
     val recordKey = remember(snapshot, loading, night) { listOf(snapshot, loading, night) }
     val weatherThemeColors = rememberAppThemeColors(isDark = night)
 
-    // iOS 原生文档页的顶栏由 Swift 画，Compose 顶栏看不到，因此把同一动作发布给原生 chrome。
+    // iOS 原生文档页顶栏由 Swift 绘制，Compose 顶栏不可见，故将同一动作发布给原生 chrome。
     NativeDocumentActionEffect(
         NativeDocumentAction(
             symbol = "arrow.clockwise",
@@ -662,8 +678,7 @@ fun WeatherRoute(router: AppRouter) {
         )
     )
 
-    // 主题必须包住整个脚手架：顶栏、返回按钮、页面底色都在里面取色，
-    // 只包内容层会出现「深色页配浅色顶栏」的割裂。
+    // 主题须包住整个脚手架：顶栏、返回按钮、页面底色均在内部取色，只包内容层会颜色割裂。
     AppNexioTheme(colors = weatherThemeColors) {
         CompositionLocalProvider(LocalForcedDarkTheme provides night) {
             DocumentPageScaffold(
@@ -689,13 +704,9 @@ fun WeatherRoute(router: AppRouter) {
 }
 
 /**
- * 设置（二级页）。
- *
- * ⚠ 平板（rail）仍走 pager 内嵌那套，不经过这里。
- * 壳用 [DocumentPageScaffold]：返回按钮、折叠标题、页内采样层、iOS 原生 chrome 都由它给。
- *
- * @param settingsPane 宿主装配（Android = `AndroidSettingsScreen`，iOS = `IosSettingsScreen`）；
- *   null 时回落到共享 [SettingsScreen] 默认装配。
+ * 设置二级页；平板（rail）经 pager 内嵌，不走此处。
+ * 壳由 [DocumentPageScaffold] 提供返回按钮、折叠标题、页内采样层与 iOS 原生 chrome。
+ * @param settingsPane 宿主装配（Android = `AndroidSettingsScreen`，iOS = `IosSettingsScreen`）；为 null 时回落共享 [com.haooz.chedule.ui.activities.setting.SettingsScreen] 默认装配。
  */
 @Composable
 fun SettingsRoute(
@@ -703,21 +714,34 @@ fun SettingsRoute(
     showUpdateSettings: Boolean = true,
     showWidgetEntry: Boolean = true,
     settingsPane: (@Composable (SettingsPaneArgs) -> Unit)? = null,
+    /** 覆盖返回动作：morph 浮层里返回要缩回按钮，不能直接出路由栈。 */
+    onBack: (() -> Unit)? = null,
 ) {
     val shiftViewModel = shiftViewModel()
-    // 本页可能从普通模式进、也可能从排班模式进，状态直接读 VM
+    val settingsViewModel = settingsViewModel()
+    // 本页可能从普通模式或排班模式进入，状态直接读取 VM
     val isShiftMode by shiftViewModel.isShiftMode.collectAsState()
-    // 设置页始终跟应用主题、不被壁纸锁深色。主题必须包住整个 DocumentPageScaffold：
-    // 顶栏材质、玻璃返回按钮、页面底色都在脚手架里取色，包在内容层里会继续用外层主题。
+    // 设置页始终跟随应用主题，不被壁纸锁定深色。主题须包住整个 DocumentPageScaffold：
+    // 顶栏材质、玻璃返回按钮、页面底色都在脚手架内取色，包在内容层会继续用外层主题。
     val settingsThemeColors =
         rememberAppThemeColors(isDark = isAppDarkTheme())
-    // 搜索框挂在 headerOverlay（页面采样层之外），否则它自己会被录进采样层，玻璃折射到自己。
+    val settingsDark = isAppDarkTheme()
+    // 搜索框挂在 headerOverlay（采样层之外），避免被录入采样层后玻璃折射自身。
     val searchState = rememberSettingsSearchState()
+    // 列表状态提到外壳：滚动中需为顶栏采样层补录，静止后停止录制
+    val settingsListState = rememberLazyListState()
+    // 设置项没有统一的数据指纹，用 SettingsViewModel 的全量重读版本兜住所有开关
+    val settingsVersion by settingsViewModel.dataVersion.collectAsState()
     AppNexioTheme(colors = settingsThemeColors) {
         CompositionLocalProvider(LocalForcedDarkTheme provides null) {
             DocumentPageScaffold(
                 title = CommonStr.settings(),
-                onBack = { router.popBack() },
+                onBack = { onBack?.invoke() ?: router.popBack() },
+                // 主题、排班模式、搜索态、设置值任一变化才重录；null 会每帧录制整页
+                recordKey = remember(settingsVersion, settingsDark, isShiftMode, searchState.query, searchState.expanded) {
+                    listOf(settingsVersion, settingsDark, isShiftMode, searchState.query, searchState.expanded)
+                },
+                mustRecord = remember(settingsListState) { { settingsListState.isScrollInProgress } },
                 headerOverlay = if (isShiftMode) null else { backdrop, _ ->
                     SettingsSearchHeader(state = searchState, backdrop = backdrop)
                 },
@@ -727,9 +751,10 @@ fun SettingsRoute(
                     SettingsPaneArgs(
                         viewModel = courseViewModel(),
                         scheduleViewModel = scheduleViewModel(),
-                        settingsViewModel = settingsViewModel(),
+                        settingsViewModel = settingsViewModel,
                         shiftViewModel = shiftViewModel,
                         isShiftMode = isShiftMode,
+                        settingsListState = settingsListState,
                         // loading 转场与 pager 重排只能由主界面执行，这里只投递请求并退回主界面
                         onExitShiftMode = {
                             ShiftModeRequest.exit()
@@ -759,10 +784,10 @@ fun ScheduleSettingsRoute(router: AppRouter) {
 }
 
 /**
- * 应用个性化路由。四个平台能力全部参数注入：定位权限检查 / 天气缓存清空 /
- * 最近任务卡片隐藏 / 主题切换后的系统栏刷新。
+ * 应用个性化路由。四个平台能力全部参数注入：定位权限检查、天气缓存清空、
+ * 最近任务卡片隐藏与主题切换后的系统栏刷新。
  *
- * Android 从 `ContextCompat` / `MainActivity` 取；桌面/iOS 用默认值（前三项空/false，后一项无系统栏概念）。
+ * Android 取自 `ContextCompat` / `MainActivity`；桌面/iOS 使用默认值。
  */
 @Composable
 fun PreferenceSettingsRoute(
@@ -805,26 +830,27 @@ fun UpdateSettingsRoute(
     router: AppRouter,
     updateController: UpdateController = NoopUpdateController,
 ) {
-    // 页面级模糊由脚手架挂在整页根节点上（才能糊到折叠标题），这里只持有进度源
+    // 页面级模糊由脚手架挂在整页根节点（可覆盖折叠标题），此处仅持有进度源
     val pageBlur = remember { Animatable(0f) }
     // 翻开更新日志时，顶栏（返回 / 更多）要把点击让给卡片：状态由页面写、脚手架读
     val heroChrome = remember { UpdateHeroChromeState() }
-    // 更新日志页：翻转过程中由同一张卡长成的整页。整个翻/长过程都在本路由内完成，
-    // 不 navigate、不换页，所以结束时看到的就是这一份页面本身。
+    // 更新日志页：由同一张卡在翻转中长成的整页，全程在本路由内完成，不 navigate、不换页。
     var changelogOrigin by remember { mutableStateOf<UpdateChangelogOrigin?>(null) }
     var changelogOpen by remember { mutableStateOf(false) }
     var changelogMounted by remember { mutableStateOf(false) }
-    // 翻出去的那张卡已经在这一层真正出图：这时才让列表里那张隐身，避免首帧看到卡一闪
+    // 展开是否真正播完：由 grow 动画的完成回调置位，不用 grow 进度阈值近似。
+    var changelogSettled by remember { mutableStateOf(false) }
+    // 翻出的卡片已在本层出图后才隐藏列表中的卡，避免首帧闪烁
     var changelogCardReady by remember { mutableStateOf(false) }
-    // 整页内容等翻转走起来再挂：点击那一帧只画卡和遮罩，翻不会先楞一拍
+    // 整页内容等翻转开始后再挂载，点击当帧只画卡片与遮罩，避免停顿
     var changelogPageReady by remember { mutableStateOf(false) }
-    // 整页已经完成首帧布局：这时才放动画，避免动画跑在页面还没出来的空帧上
+    // 整页完成首帧布局后才放行动画，避免动画跑在空白帧上
     var changelogPageLaidOut by remember { mutableStateOf(false) }
     // 翻与长各有自己的时长：翻转 600ms 先翻完，页面缩放裁切 720ms 后收尾
     val changelogFlip = remember { Animatable(0f) }
     val changelogGrow = remember { Animatable(0f) }
-    // 背景：与项目里「卡片 → 整页」的连贯动画同一套做法——整页按需录一层，缩放/模糊的是快照，
-    // 不缩放实时页面；缩小后四周露出部分由 MirroredSnapshotBackdrop 用镜像补齐。
+    // 背景与「卡片 → 整页」动效一致：整页按需录一层，缩放与模糊作用于快照而非实时页面，
+    // 四周由 MirroredSnapshotBackdrop 镜像补齐。
     val changelogPageLayer = rememberGraphicsLayer()
     var changelogRecordRequest by remember { mutableIntStateOf(0) }
     val changelogLastRecorded = remember { intArrayOf(-1) }
@@ -845,7 +871,7 @@ fun UpdateSettingsRoute(
     }
     LaunchedEffect(changelogOpen) {
         if (changelogOpen) {
-            // 先把日志页排好，再开动画：页面上屏后立刻开跑，不空等也不空帧
+            // 先完成日志页布局再启动动画，避免空等与空帧
             changelogPageReady = true
             snapshotFlow { changelogPageLaidOut }.first { it }
             coroutineScope {
@@ -856,10 +882,11 @@ fun UpdateSettingsRoute(
                     )
                 }
                 launch {
-                    changelogGrow.animateTo(
+                    val result = changelogGrow.animateTo(
                         1f,
                         tween(720, easing = OobeQuartOutEasing),
                     )
+                    if (result.endReason == AnimationEndReason.Finished) changelogSettled = true
                 }
                 // 背景缩放/模糊与翻转同一条曲线：1 → 0.9、0 → 12px（与连贯动画同款数值）
                 launch {
@@ -876,6 +903,8 @@ fun UpdateSettingsRoute(
                 }
             }
         } else if (changelogMounted) {
+            // 开始退场即撤销落定态：clip、采样与全量列表退回动画态，避免退场首帧结构突变
+            changelogSettled = false
             coroutineScope {
                 launch {
                     changelogFlip.animateTo(
@@ -906,7 +935,7 @@ fun UpdateSettingsRoute(
             changelogPageReady = false
             // 快照撤掉，实时页面重新开始画
             changelogBackdrop = null
-            // 层卸载后把列表里那张卡放出来，否则退出后卡片一直是隐身的
+            // 层卸载后恢复列表中的卡片显示
             changelogCardReady = false
             // 下次打开是新挂的整页，等它重新布局（关闭途中又点开时则沿用上一次的结果）
             changelogPageLaidOut = false
@@ -918,6 +947,8 @@ fun UpdateSettingsRoute(
         enabled = changelogMounted && changelogOpen,
         initialProgress = { changelogFlip.value },
         onGestureStart = {
+            // 手势一起即退落定态：退场跟手时 clip/采样跟着回到动画态
+            changelogSettled = false
             // 入场没播完就滑返回时，从各动画当前值接着走，不跳回全开
             changelogGestureBase[0] = changelogFlip.value.coerceIn(0f, 1f)
             changelogGestureBase[1] = changelogGrow.value.coerceIn(0f, 1f)
@@ -935,11 +966,14 @@ fun UpdateSettingsRoute(
         },
         onDismissed = { changelogOpen = false },
         onCancelled = {
-            // 手势中途取消：续播回全开，不是停在半路
+            // 手势中途取消：续播回全开状态
             routeScope.launch {
                 coroutineScope {
                     launch { changelogFlip.animateTo(1f, tween(460, easing = OobeCubicOutEasing)) }
-                    launch { changelogGrow.animateTo(1f, tween(540, easing = OobeCubicOutEasing)) }
+                    launch {
+                        val result = changelogGrow.animateTo(1f, tween(540, easing = OobeCubicOutEasing))
+                        if (result.endReason == AnimationEndReason.Finished) changelogSettled = true
+                    }
                     launch {
                         changelogBackdropScale.animateTo(
                             MORPH_BACKGROUND_SHRINK, tween(460, easing = OobeCubicOutEasing)
@@ -954,25 +988,25 @@ fun UpdateSettingsRoute(
             }
         },
     )
-    // 右上角「更多」+ 玻璃下拉。触发器由组件自己画（收起态那颗圆），这里只维护开合状态。
+    // 右上角「更多」与玻璃下拉：触发器由组件自行绘制，此处仅维护开合状态。
     var moreOpen by remember { mutableStateOf(false) }
     val moreFraction = remember { Animatable(0f) }
     val moreSlotTopPx = remember { mutableFloatStateOf(0f) }
     val moreSlotRightPx = remember { mutableFloatStateOf(0f) }
-    // 浮层自己的位置也要记：占位槽和浮层都在页面里，页面入场滑动时两者一起平移，
-    // 只有「相对差值」才是稳定的。直接拿槽的 root 坐标当位移，平移会被算两遍。
+    // 需同时记录浮层位置：占位槽与浮层随页面一起平移，只有相对差值稳定；
+    // 直接用槽的 root 坐标当位移会把页面平移算两遍。
     val overlayLeftPx = remember { mutableFloatStateOf(0f) }
     val overlayTopPx = remember { mutableFloatStateOf(0f) }
     val overlayWidthPx = remember { mutableFloatStateOf(0f) }
     val moreMaterialAlpha = remember { mutableFloatStateOf(1f) }
-    val shadowPaddingPx = with(LocalDensity.current) { LiquidGlassDropdownShadowPadding.toPx() }
+    val shadowPaddingPx = with(LocalDensity.current) { MorphDropdownShadowPadding.toPx() }
     val fallbackAnchorTopPx = with(LocalDensity.current) {
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         (if (statusBarTop > 0.dp) statusBarTop - 20.dp else 17.dp).coerceAtLeast(0.dp).toPx()
     }
     Box(modifier = Modifier.fillMaxSize()) {
-        // 翻日志页时的背景：与连贯动画同款做法——整页按需录一层快照，
-        // 缩放/模糊的是快照；快照覆盖期间实时页面整块不画，避免缩放重排
+        // 翻日志页背景：整页按需录制快照，缩放与模糊作用于快照；
+        // 快照覆盖期间不绘制实时页面，避免缩放重排
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1038,27 +1072,28 @@ fun UpdateSettingsRoute(
                                         x = (
                                             moreSlotRightPx.floatValue -
                                                 (overlayLeftPx.floatValue + overlayWidthPx.floatValue)
-                                            ).roundToInt() + LiquidGlassDropdownShadowPadding.roundToPx(),
+                                            ).roundToInt() + MorphDropdownShadowPadding.roundToPx(),
                                         y = 0,
                                     )
                                 },
                             contentAlignment = Alignment.TopEnd,
                         ) {
-                            LiquidGlassDropdownMenu(
+                            MorphDropdownMenu(
                                 show = moreOpen,
                                 backdrop = backdrop,
                                 fraction = moreFraction,
                                 onDismiss = { moreOpen = false },
                                 onExpand = {
-                                    // 更新日志卡片翻开期间，更多按钮在这一层（压住顶栏）之上，
-                                    // 顶栏拦截盖不到：这里直接转成「退出卡片」，与点遮罩同义
+                                    // 更新日志卡片展开期间，更多按钮位于顶栏之上，顶栏拦截覆盖不到；
+                                    // 此处直接转为退出卡片，与点遮罩等价
                                     if (heroChrome.blocked) heroChrome.dismiss() else moreOpen = true
                                 },
                                 triggerIcon = NexioIcons.More,
                                 triggerContentDescription = CommonStr.more(),
                                 materialAlpha = moreMaterialAlpha.floatValue,
+                                baseStyle = ScheduleSoftGlassStyle,
                             ) {
-                                LiquidGlassDropdownMenuItem(
+                                MorphDropdownMenuItem(
                                     text = ChromeStr.updatePreferencesTitle(),
                                     onClick = {
                                         moreOpen = false
@@ -1079,12 +1114,12 @@ fun UpdateSettingsRoute(
                     heroHidden = changelogCardReady,
                     onOpenChangelog = { origin ->
                         changelogOrigin = origin
-                        // 点击这一帧就把层和整页挂上，页面布局完再开跑
+                        // 点击当帧挂载层与整页，布局完成后再启动动画
                         changelogPageReady = true
                         changelogMounted = true
                         routeScope.launch {
-                            // 与课程卡 / 作息编辑同款：先让浮层那张卡以同一位置、同一外观上屏，
-                            // 再把列表里那张隐身——屏幕看不出变化，接着拍的整页快照里就没有原卡片了
+                            // 与课程卡、作息编辑一致：先让浮层卡片以相同位置和外观上屏，再隐藏列表中的卡，
+                            // 使随后拍摄的整页快照不含原卡片
                             snapshotFlow { changelogCardReady }.first { it }
                             changelogBackdropScale.snapTo(1f)
                             changelogBackdropBlur.snapTo(0f)
@@ -1115,6 +1150,7 @@ fun UpdateSettingsRoute(
                 origin = cardOrigin,
                 flip = { changelogFlip.value },
                 grow = { changelogGrow.value },
+                settled = changelogSettled,
                 pageReady = changelogPageReady,
                 onPageLaidOut = { changelogPageLaidOut = true },
                 onCardReady = { changelogCardReady = true },
@@ -1197,10 +1233,10 @@ fun AiImportRoute(
 }
 
 /**
- * 节假日与调休路由。网络拉取统一走 `:core` 的 [createHttpService]（iOS 是 NSURLSession，
- * 桌面是 OkHttp），协程调度用 [ioDispatcher]。
+ * 节假日与调休路由。网络请求统一走 `:core` 的 [createHttpService]（iOS 为 NSURLSession，
+ * 桌面为 OkHttp），协程调度使用 [ioDispatcher]。
  *
- * @param onHolidayDataChanged 节假日数据变更后的平台副作用（重排提醒/刷小部件），Android 宿主注入。
+ * @param onHolidayDataChanged 节假日数据变更后的平台副作用（重排提醒、刷新小部件），由 Android 宿主注入。
  */
 @Composable
 fun HolidaySettingsRoute(
@@ -1217,7 +1253,7 @@ fun HolidaySettingsRoute(
     var selectedTab by remember { mutableIntStateOf(0) }
     val pageSwitch = rememberPageSwitchState(0)
     LaunchedEffect(selectedTab) { pageSwitch.animateTo(selectedTab) }
-    // 抓起冻住胶囊滑块；松手强制吸附
+    // 拖动时冻结胶囊滑块，松手后强制吸附
     var pillFreezeKey by remember { mutableIntStateOf(0) }
     var pillAlignKey by remember { mutableIntStateOf(0) }
 
@@ -1229,18 +1265,28 @@ fun HolidaySettingsRoute(
         if (loading) return
         loading = true
         scope.launch {
-            val result = runCatching {
-                val response = withContext(ioDispatcher) {
-                    http.get(HolidayManager.sourceUrlFor(targetYear))
+            try {
+                // 拉取路径不能用会吞错的 parseSourceResponse：空列表既可能表示今年无节假日，
+                // 也可能表示响应损坏。
+                val result = suspendRunCatching {
+                    withContext(ioDispatcher) {
+                        val response = http.get(HolidayManager.sourceUrlFor(targetYear))
+                        check(response.isSuccessful) { "HTTP ${response.code}" }
+                        HolidayManager.parseSourceResponseOrThrow(response.text)
+                    }
+                }.getOrElse {
+                    NexioLog.w("HolidaySettingsRoute", "获取 $targetYear 年节假日失败", it)
+                    showToast(HolidayStr.fetchFailed())
+                    return@launch
                 }
-                HolidayManager.parseSourceResponse(response.text)
-            }.getOrDefault(emptyList())
-            val merged = HolidayManager.mergeApiEntries(targetYear, result)
-            if (targetYear == year) reload()
-            loading = false
-            if (merged && result.isNotEmpty()) {
-                // API 合并同样要重排提醒并刷小部件，不能只改本地 SP
-                onHolidayDataChanged()
+                val merged = HolidayManager.mergeApiEntries(targetYear, result)
+                if (targetYear == year) reload()
+                if (merged && result.isNotEmpty()) {
+                    // API 合并后同样需重排提醒并刷新小部件，不能只改本地存储
+                    onHolidayDataChanged()
+                }
+            } finally {
+                loading = false
             }
         }
     }
@@ -1256,7 +1302,7 @@ fun HolidaySettingsRoute(
     DocumentPageScaffold(
         title = ChromeStr.holidaysTitle(),
         onBack = { router.popBack() },
-        headerOverlay = { backdrop, scrollBehavior ->
+        headerOverlay = { backdrop, _ ->
             SegmentedControl(
                 options = listOf(
                     HolidayStr.tabAnnual(),
@@ -1319,20 +1365,20 @@ fun HolidaySettingsRoute(
 /**
  * 桌面小部件引导路由。
  *
- * @param onRequestWidgetRefresh Android 注入 `WidgetUpdateCache` 清缓存 + 刷新已安装小部件；桌面/iOS 无 AppWidget 概念，默认空实现。
- * ⚠ 弹窗「添加到桌面」文案是 Android 措辞；iOS 若做 WidgetKit 需提成参数（现在走不到这一页）。
+ * @param onRequestWidgetRefresh Android 注入 `WidgetUpdateCache` 清缓存 + 刷新已安装小部件；桌面/iOS 默认空实现。
+ * 引导弹窗文案目前为 Android 措辞，iOS 的 WidgetKit 需提为参数。
  */
 @Composable
 fun WidgetIntroRoute(
     router: AppRouter,
     onRequestWidgetRefresh: () -> Unit = {},
     /**
-     * 拉起系统选图器给组件换壁纸。Android 注入真实能力（相册）；
-     * 桌面/iOS 没有对应组件能力，默认空实现 —— 按钮点了没反应，但页面照常渲染。
+     * 拉起系统选图器为组件更换壁纸。Android 注入相册能力；
+     * 桌面/iOS 默认空实现，按钮无响应但页面正常渲染。
      */
     onPickWidgetWallpaper: (widthPx: Int, heightPx: Int, onPicked: (ImageBitmap?) -> Unit) -> Unit =
         { _, _, _ -> },
-    /** 「自定义」入口（换壁纸浮层）开关：鸿蒙的卡片是 ArkTS 渲染，改不了这份预览 */
+    /** 「自定义」入口（换壁纸浮层）开关；鸿蒙的卡片由 ArkTS 渲染，此预览不可修改 */
     showCustomizeEntry: Boolean = true,
     /** 底部「边距样式」选择器开关：只对安卓 RemoteViews 生效 */
     showPaddingSelector: Boolean = true,
@@ -1343,9 +1389,9 @@ fun WidgetIntroRoute(
     var showGuideDialog by remember { mutableStateOf(false) }
     // 自定义浮层铺满整屏（含状态栏），所以挂在脚手架外侧，而不是页面内容里
     var customizeRequest by remember { mutableStateOf<WidgetCustomizeRequest?>(null) }
-    // 浮层已把小部件送回原位（但还没摘）：页面那份预览此时可以放出来了
+    // 浮层已将小部件送回原位但尚未移除，此时可放行页面内的预览
     var customizeSettled by remember { mutableStateOf(false) }
-    // 「应用」后自增，逼页面重读壁纸（换图但 key 不变时只靠内部缓存是刷不出来的）
+    // 「应用」后自增，强制页面重读壁纸（换图但 key 不变时内部缓存不会失效）
     var wallpaperRevision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
@@ -1400,8 +1446,8 @@ fun WidgetIntroRoute(
                 liquidGlassBackdrop = backdrop,
                 onRequestWidgetRefresh = onRequestWidgetRefresh,
                 onCustomizeRequest = { customizeRequest = it },
-                // 浮层在画这张小部件，页面里那份必须让位；
-                // 但「已回位、还没摘」的那一刻要放出来 —— 否则摘浮层那帧是空的
+                // 浮层绘制该小部件时页面需隐藏；「已回位、尚未移除」时恢复显示，
+                // 避免摘除浮层当帧空白
                 hiddenPage = if (customizeSettled) null else customizeRequest?.page,
                 wallpaperRevision = wallpaperRevision,
                 showCustomizeEntry = showCustomizeEntry,
@@ -1419,8 +1465,8 @@ fun WidgetIntroRoute(
                 onApply = {
                     customizeRequest = null
                     customizeSettled = false
-                    // 桌面组件刷新会把所有已装组件的位图现场重画（解码 + 模糊 + 编码），
-                    // 是同步重活。留在这一帧里做，等于把「摘浮层」那帧的绘制顶掉。
+                    // 桌面组件刷新会同步重绘所有已安装组件的位图（解码、模糊、编码），
+                    // 须延到下一帧，避免覆盖摘除浮层当帧的绘制。
                     scope.launch {
                         withFrameNanos { }
                         onRequestWidgetRefresh()
@@ -1483,7 +1529,7 @@ fun McpServiceRoute(
  *
  * @param reminderController Android 注入 `AndroidReminderController(context)`（闹钟 / 电池优化 / 权限 / 系统设置页跳转）；桌面/iOS 用 [NoopReminderController]。
  * @param testActionLabel 底部测试按钮文案，Android 按设备能力在「测试小米超级岛」/「测试实时活动」间切换后传入。
- * @param onSendTestNotification **传 null 表示这一端没有测试能力 → 不渲染按钮**，别给一个点了没反应的按钮。
+ * @param onSendTestNotification 传 null 表示该端无测试能力，不渲染按钮。
  */
 @Composable
 fun CourseReminderRoute(
@@ -1494,25 +1540,190 @@ fun CourseReminderRoute(
     /** 本平台没有对应系统概念的权限行（鸿蒙传 EXACT_ALARM/BATTERY/DND/AUTOSTART） */
     hiddenPermissionRows: Set<ReminderPermissionRow> = emptySet(),
 ) {
-    DocumentPageScaffold(
-        title = ChromeStr.courseReminders(),
-        onBack = { router.popBack() },
-        overlay = { backdrop ->
-            if (onSendTestNotification != null) {
-                BottomActionButton(
-                    text = testActionLabel,
-                    backdrop = backdrop,
-                    onClick = onSendTestNotification,
+    // 浮层状态：浮层本体画在根 Box 里（顶栏之上），与上课时间页的二级编辑页同构
+    val appearance = remember { ReminderAppearanceHost() }
+    val appearanceScope = rememberCoroutineScope()
+    val appearanceDensity = LocalDensity.current
+    // 与「卡片 → 整页」同一档：12dp 的整屏模糊，缩放 0.9
+    val appearanceBlurPx = remember(appearanceDensity) {
+        with(appearanceDensity) { 12.dp.toPx() }
+    }
+    // 背景快照跟面板用同一速率，否则面板到位了背景还在缩。
+    fun appearanceMillis(base: Int) = (base / REMINDER_APPEARANCE_MORPH_SPEED).roundToInt()
+
+    // 形变背景：整页按需录制一帧，缩放与模糊作用于快照而非实时页面，四周由镜像补齐。
+    val pageLayer = rememberGraphicsLayer()
+    var pageRecordRequest by remember { mutableIntStateOf(0) }
+    val pageLastRecorded = remember { intArrayOf(-1) }
+    var pageSnapshot by remember { mutableStateOf<TransitionLayerSnapshot?>(null) }
+    val backdropScale = remember { Animatable(1f) }
+    val backdropBlur = remember { Animatable(0f) }
+
+    suspend fun capturePageSnapshot(): TransitionLayerSnapshot? {
+        pageRecordRequest++
+        while (pageLastRecorded[0] != pageRecordRequest) withFrameNanos { }
+        return if (pageLayer.size.width > 0 && pageLayer.size.height > 0) {
+            TransitionLayerSnapshot(pageLayer)
+        } else {
+            null
+        }
+    }
+
+    // 打开：待面板以行大小压到源行上（此时页面隐藏源行）后再拍快照，快照上屏后才放行形变。
+    LaunchedEffect(appearance.session) {
+        if (appearance.session == 0) return@LaunchedEffect
+        // 中途已收起则不再展开
+        snapshotFlow { appearance.panelSettled to appearance.mounted }
+            .first { (settled, mounted) -> settled || !mounted }
+        if (!appearance.mounted) return@LaunchedEffect
+        withFrameNanos { }
+        val snapshot = capturePageSnapshot()
+        snapshot?.freezeSource()
+        backdropScale.snapTo(1f)
+        backdropBlur.snapTo(0f)
+        pageSnapshot = snapshot
+        withFrameNanos { }
+        appearance.start()
+        coroutineScope {
+            launch {
+                backdropScale.animateTo(
+                    MORPH_BACKGROUND_SHRINK,
+                    tween(
+                        appearanceMillis(MORPH_BACKGROUND_SCALE_OPEN_MILLIS),
+                        easing = OobeQuartOutEasing,
+                    ),
                 )
             }
-        },
-    ) { scrollBehavior, backdrop ->
-        CourseReminderScreen(
-            scrollBehavior = scrollBehavior,
-            liquidGlassBackdrop = backdrop,
-            reminderController = reminderController,
-            hiddenPermissionRows = hiddenPermissionRows,
-        )
+            launch {
+                backdropBlur.animateTo(
+                    appearanceBlurPx,
+                    tween(appearanceMillis(MORPH_OPEN_MILLIS), easing = OobeQuartOutEasing),
+                )
+            }
+        }
+    }
+
+    // 浮层弹窗的采样层：录制「页面快照 + 压暗 + 面板」，只排除弹窗本身；
+    // 弹窗由 Scaffold 的 popup 槽绘制，是录制节点的兄弟。范围须铺满全屏，菜单可能探出面板。
+    val glassOnDraw: ContentDrawScope.() -> Unit = remember { { drawContent() } }
+    val reminderGlass = rememberLayerBackdrop(recordScale = 0.5f, onDraw = glassOnDraw)
+    val glassAvailable = remember { !AppMaterialSettings.isNoneTier() }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { _ ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (glassAvailable) {
+                        // 常驻挂载，仅在菜单开合时重录：key 变化即录当帧，
+                        // 收起动画期间层内仍有内容可采样，玻璃不会突然变空
+                        Modifier.layerBackdrop(
+                            reminderGlass,
+                            recordKey = appearance.expandedMenus > 0,
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            // 录制层：整页（含折叠顶栏与底部测试按钮）。快照覆盖期间实时页面整块不画
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // 快照就位后模糊交给快照层；取不到快照时才回落到实时模糊
+                        val radiusPx = if (pageSnapshot == null) backdropBlur.value else 0f
+                        renderEffect = if (radiusPx > 0.01f && isRenderEffectSupported()) {
+                            BlurEffect(null, radiusPx, radiusPx, TileMode.Clamp)
+                        } else {
+                            null
+                        }
+                    }
+                    .background(NexioTheme.colorScheme.surface)
+                    .drawWithContent {
+                        if (pageLastRecorded[0] != pageRecordRequest) {
+                            pageLayer.record { this@drawWithContent.drawContent() }
+                            pageLastRecorded[0] = pageRecordRequest
+                            drawLayer(pageLayer)
+                        } else if (pageSnapshot == null) {
+                            drawContent()
+                        }
+                    }
+            ) {
+                DocumentPageScaffold(
+                    title = ChromeStr.courseReminders(),
+                    onBack = { router.popBack() },
+                    overlay = { backdrop ->
+                        if (onSendTestNotification != null) {
+                            BottomActionButton(
+                                text = testActionLabel,
+                                backdrop = backdrop,
+                                onClick = onSendTestNotification,
+                            )
+                        }
+                    },
+                ) { scrollBehavior, backdrop ->
+                    CourseReminderScreen(
+                        scrollBehavior = scrollBehavior,
+                        liquidGlassBackdrop = backdrop,
+                        reminderController = reminderController,
+                        hiddenPermissionRows = hiddenPermissionRows,
+                        appearanceHost = appearance,
+                    )
+                }
+            }
+
+            // 背景快照：缩放 + 模糊的都是它
+            pageSnapshot?.let { snapshot ->
+                MirroredSnapshotBackdrop(
+                    snapshot = snapshot,
+                    shrink = { backdropScale.value },
+                    modifier = Modifier.fillMaxSize(),
+                    backgroundColor = NexioTheme.colorScheme.surface,
+                    blurRadiusPx = { backdropBlur.value },
+                )
+            }
+
+            if (appearance.attached) {
+                ReminderAppearanceLayer(
+                    host = appearance,
+                    glassBackdrop = if (glassAvailable) reminderGlass else null,
+                    // 收起一开始就让背景回位；形变落点之后再撤层，衔接不上会闪
+                    onExitStart = {
+                        appearanceScope.launch {
+                            coroutineScope {
+                                launch {
+                                    backdropScale.animateTo(
+                                        1f,
+                                        tween(
+                                            appearanceMillis(MORPH_BACKGROUND_SCALE_EXIT_MILLIS),
+                                            easing = OobeCubicOutEasing,
+                                        ),
+                                    )
+                                }
+                                launch {
+                                    backdropBlur.animateTo(
+                                        0f,
+                                        tween(
+                                            appearanceMillis(MORPH_EXIT_MILLIS),
+                                            easing = OobeCubicOutEasing,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onClosed = {
+                        pageSnapshot = null
+                        appearance.entrySnapshot = null
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -1575,10 +1786,10 @@ fun WebDavSettingsRoute(
 }
 
 /**
- * 课表导入 / 导出（共用 [BackupAndMigrationScreen]，只差 [mode]）。
+ * 课表导入 / 导出（共用 [BackupAndMigrationScreen]，仅 [mode] 不同）。
  *
- * [switchableModes] 非空时启用「导入导出」胶囊切换页；留空为单模式页。
- * 入口必须走路由，不能是独立 Activity。
+ * [switchableModes] 非空时启用「导入导出」胶囊切换页，留空为单模式页。
+ * 入口须走路由，不能是独立 Activity。
  *
  * @param scheduleFileController Android 注入 `AndroidScheduleFileController(context)`；iOS/桌面用 [NoopScheduleFileController]（点导入会提示不可用）。
  */
@@ -1589,7 +1800,6 @@ fun BackupAndMigrationRoute(
     /** 非空时启用胶囊切换页。 */
     switchableModes: List<ScheduleDataManageMode> = emptyList(),
     scheduleFileController: ScheduleFileController = NoopScheduleFileController,
-    onHolidayDataChanged: () -> Unit = {},
     onFetchShareCode: suspend (code: String) -> Result<ShareCodeFetchResult> =
         { Result.failure(IllegalStateException(ChromeStr.platformUnsupported(ChromeStr.shareCodeImport()))) },
     onImportThirdParty: suspend (source: ThirdPartyShareSource, code: String)
@@ -1613,7 +1823,7 @@ fun BackupAndMigrationRoute(
     LaunchedEffect(switchable, selectedTab, pageCount) {
         if (switchable) pageSwitch.animateTo(selectedTab.coerceIn(0, pageCount - 1))
     }
-    // 抓起冻住滑块；松手强制吸附
+    // 拖动时冻结滑块，松手后强制吸附
     var pillFreezeKey by remember(mode) { mutableIntStateOf(0) }
     var pillAlignKey by remember(mode) { mutableIntStateOf(0) }
     val goToPage: (Int) -> Unit = { index ->
@@ -1624,7 +1834,7 @@ fun BackupAndMigrationRoute(
         title = title,
         onBack = { router.popBack() },
         headerOverlay = if (switchable) {
-            { backdrop, scrollBehavior ->
+            { backdrop, _ ->
                 SegmentedControl(
                     options = switchableModes.map { modeTabLabel(it) },
                     selectedIndex = selectedTab.coerceIn(0, switchableModes.lastIndex),
@@ -1647,7 +1857,6 @@ fun BackupAndMigrationRoute(
                 mode = pageMode,
                 topExtra = topExtra,
                 scheduleFileController = scheduleFileController,
-                onHolidayDataChanged = onHolidayDataChanged,
                 onFetchShareCode = onFetchShareCode,
                 onImportThirdParty = onImportThirdParty,
                 onShareSchedule = onShareSchedule,
@@ -1690,10 +1899,10 @@ private fun modeTabLabel(mode: ScheduleDataManageMode): String = when (mode) {
 /**
  * 上课时间。
  *
- * 比普通文档页多一层结构：外层 `Box` 做「背景模糊」动画；
- * ⚠ 二级编辑页 [TimeConfigEditScreen] 必须渲染在 [DocumentPageScaffold] 外面，否则会被顶栏裁掉。
+ * 比普通文档页多一层结构：外层 `Box` 负责背景模糊动画；
+ * 二级编辑页 [TimeConfigEditScreen] 渲染在 [DocumentPageScaffold] 之外，避免被顶栏裁切。
  *
- * @param isInFreeformWindow Android 读宿主 `MainActivity` 的 Compose 状态（子页拿不到自己的 Activity 回调）；桌面/iOS 没有这个概念，传 false。
+ * @param isInFreeformWindow Android 读宿主 `MainActivity` 的 Compose 状态（子页拿不到自己的 Activity 回调）；桌面/iOS 传 false。
  */
 @Composable
 fun CourseTimeSettingsRoute(
@@ -1708,24 +1917,25 @@ fun CourseTimeSettingsRoute(
     // 与课程管理页同口径读 Compose 容器尺寸，跨平台一致
     val screenWidth = windowInfo.containerSize.width.toFloat()
     val screenHeight = windowInfo.containerSize.height.toFloat()
-    // 圆角：Android 读系统真实圆角（自由小窗固定 20dp）；iOS/桌面返回 0 = 不裁切
+    // 圆角：统一从屏幕圆角入口取值，读不到时四角兜底 20dp
     val screenCornerRadius = rememberScreenCornerRadiiPx()
 
     var currentPage by remember { mutableStateOf("select") }
     NativeDocumentOverlayEffect(currentPage == "edit")
+    // 列表状态提到外壳：滚动中需为顶栏采样层补录，静止后停止录制
+    val timeListState = rememberLazyListState()
     val nativeBarInset = (LocalNativeDocumentChrome.current?.barInset ?: 0.0).dp
     var editingExitStarted by remember { mutableStateOf(false) }
     var editingConfig by remember { mutableStateOf<TimeConfig?>(null) }
     var editingRoutineId by remember { mutableStateOf<Long?>(null) }
     var editingCardBounds by remember { mutableStateOf<TimeConfigCardBounds?>(null) }
-    /** 编辑页是否已放行展开动画（先上屏卡态、藏源行、拍快照，再开跑） */
+    /** 编辑页是否已放行展开动画（上屏卡态、隐藏源行、拍摄快照之后） */
     var editMorphStarted by remember { mutableStateOf(false) }
     var listRefreshTrigger by remember { mutableIntStateOf(0) }
     // 列表页持有卡片本体，这里只留快照完成转场
     var cardSnapshot by remember { mutableStateOf<TransitionLayerSnapshot?>(null) }
 
-    // 形变背景：整页按需录一层，缩放它而不是缩放实时页面。
-    // 露出部分由 MirroredSnapshotBackdrop 用同一张图的镜像补齐，不会透出下层内容。
+    // 形变背景：整页按需录制一层，缩放作用于快照而非实时页面，露出部分由镜像补齐。
     val pageLayer = rememberGraphicsLayer()
     var pageRecordRequest by remember { mutableIntStateOf(0) }
     val pageLastRecorded = remember { intArrayOf(-1) }
@@ -1747,8 +1957,8 @@ fun CourseTimeSettingsRoute(
     // 二级编辑页的玻璃层是独立的（与一级页不共享采样源）
     val editLiquidGlassBackdrop = rememberLayerBackdrop()
 
-    // 形变的坐标基准必须是「本页在窗口里的实际矩形」：平板右栏只占一栏，
-    // 拿窗口尺寸当 screenWidth、拿窗口坐标当卡片坐标，起落点会整体偏出一栏。
+    // 形变坐标基准须为本页在窗口中的实际矩形：平板右栏只占一栏，
+    // 用窗口尺寸或窗口坐标会让起落点整体偏出一栏。
     var pageBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
 
     Box(
@@ -1760,8 +1970,8 @@ fun CourseTimeSettingsRoute(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    // 背景快照就位后模糊交给快照层；只有取不到快照时才回落到实时模糊。
-                    // 半径仍在绘制阶段求，避免动画时重组。
+                    // 快照就位后模糊交给快照层，取不到快照时才回落实时模糊；
+                    // 半径在绘制阶段计算，避免动画期间重组
                     val blurRadiusPx = if (editBackgroundSnapshot == null) {
                         managePageBlurRadius.value * density.density
                     } else {
@@ -1786,6 +1996,11 @@ fun CourseTimeSettingsRoute(
             DocumentPageScaffold(
                 title = ChromeStr.classTimeSettings(),
                 onBack = { router.popBack() },
+                // 作息配置、编辑态变化才重录（recordKey 为 null 会每帧重录整页）
+                recordKey = remember(listRefreshTrigger, currentPage, editingRoutineId) {
+                    listOf(listRefreshTrigger, currentPage, editingRoutineId)
+                },
+                mustRecord = remember(timeListState) { { timeListState.isScrollInProgress } },
             ) { scrollBehavior, liquidGlassBackdrop ->
                 CourseTimeSettingsScreen(
                     onEditRoutine = { routine, baseConfig, bounds ->
@@ -1797,9 +2012,8 @@ fun CourseTimeSettingsRoute(
                         editMorphStarted = false
                         coroutineScope.launch {
                             if (editingExitStarted || currentPage == "edit") return@launch
-                            // 先切页：编辑页以「起点卡态」上屏，画的正是同一张卡；同时
-                            // morphActive 让实时页的源行不画。屏幕此时没有任何变化，
-                            // 接着拍的整页快照里就没有源行了。
+                            // 先切页：编辑页以起点卡态上屏并绘制同一张卡，morphActive 隐藏实时页源行，
+                            // 随后拍摄的整页快照不含源行。
                             currentPage = "edit"
                             val background = capturePageSnapshot()
                             background?.freezeSource()
@@ -1812,13 +2026,16 @@ fun CourseTimeSettingsRoute(
                             launch {
                                 managePageBlurRadius.animateTo(
                                     targetValue = 12f,
-                                    animationSpec = tween(580, easing = OobeQuartOutEasing)
+                                    animationSpec = tween(MORPH_OPEN_MILLIS, easing = OobeQuartOutEasing)
                                 )
                             }
                             launch {
                                 editBackgroundScale.animateTo(
                                     targetValue = MORPH_BACKGROUND_SHRINK,
-                                    animationSpec = tween(580, easing = OobeQuartOutEasing)
+                                    animationSpec = tween(
+                                        MORPH_BACKGROUND_SCALE_OPEN_MILLIS,
+                                        easing = OobeQuartOutEasing,
+                                    )
                                 )
                             }
                         }
@@ -1827,6 +2044,7 @@ fun CourseTimeSettingsRoute(
                     scrollBehavior = scrollBehavior,
                     liquidGlassBackdrop = liquidGlassBackdrop,
                     morphActive = currentPage == "edit",
+                    listState = timeListState,
                 )
             }
         }
@@ -1861,13 +2079,16 @@ fun CourseTimeSettingsRoute(
                                 launch {
                                     managePageBlurRadius.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = tween(340, easing = OobeCubicOutEasing)
+                                        animationSpec = tween(MORPH_EXIT_MILLIS, easing = OobeCubicOutEasing)
                                     )
                                 }
                                 launch {
                                     editBackgroundScale.animateTo(
                                         targetValue = 1f,
-                                        animationSpec = tween(340, easing = OobeCubicOutEasing)
+                                        animationSpec = tween(
+                                            MORPH_BACKGROUND_SCALE_EXIT_MILLIS,
+                                            easing = OobeCubicOutEasing,
+                                        )
                                     )
                                 }
                             }
@@ -1887,7 +2108,7 @@ fun CourseTimeSettingsRoute(
                                 repository.saveRoutine(routineId, savedConfig, savedConfig.name)
                             } ?: false
                             if (!saved) {
-                                // 保存被丢弃必须让用户看见，否则表现成「改完保存、重开还是原来的」
+                                // 保存被丢弃时须提示用户，避免看起来已保存
                                 showToast(ChromeStr.saveFailedRetry())
                             }
                             listRefreshTrigger++
@@ -1902,7 +2123,7 @@ fun CourseTimeSettingsRoute(
                         screenCornerRadius = screenCornerRadius,
                         cardStartCornerRadius = 20f,
                         cardSnapshot = cardSnapshot,
-                        // FAB 新建形态已移除，二级页只从列表卡片展开
+                        // 二级页仅从列表卡片展开
                         isFabCreation = false,
                         onDeleteRoutine = { routineId ->
                             // 删除会换掉生效作息，重排提醒等由 repository 一并完成
@@ -1919,13 +2140,14 @@ fun CourseTimeSettingsRoute(
 }
 
 /**
- * 课程管理。与 [CourseTimeSettingsRoute] 同构，但多两块**必须在模糊层之外**的叠加内容：
+ * 课程管理。与 [CourseTimeSettingsRoute] 同构，但多两块必须在模糊层之外的叠加内容：
  * 快捷菜单（遮罩 + 卡片快照 + [ShortcutMenu]）与 [CourseEditScreen]。
- * 它们不能走 `DocumentPageScaffold` 的 `overlay`（那是采样层内部），必须留在根 `Box` 里
- * 当外层 `Box` 的兄弟，否则会跟着一起被模糊/缩放。
+ * 二者不能放入 `DocumentPageScaffold` 的 `overlay`（位于采样层内部），须作为根 `Box` 的
+ * 兄弟节点，否则会跟随页面一起被模糊或缩放。
  *
  * @param isInFreeformWindow 自由小窗 / 分屏判定，Android 宿主注入。
  */
+@Suppress("UseOfNonLambdaOffsetOverload")
 @Composable
 fun CourseManageRoute(
     router: AppRouter,
@@ -1937,6 +2159,11 @@ fun CourseManageRoute(
     val courseViewModel = courseViewModel()
     val settingsViewModel = settingsViewModel()
     val sectionTimes by settingsViewModel.sectionTimes.collectAsState()
+    val totalWeeks by courseViewModel.totalWeeks.collectAsState()
+    // 采样层指纹：课程增删改、选中或形变态变化时才重录（recordKey 为 null 会每帧录制整页）
+    val coursesVersion by courseViewModel.dataVersion.collectAsState()
+    // 列表状态提到外壳：滚动中需为顶栏采样层补录，静止后停止录制
+    val manageGridState = rememberLazyStaggeredGridState()
 
     var showEditScreen by remember { mutableStateOf(false) }
     var selectedCourses by remember { mutableStateOf<List<Course>>(emptyList()) }
@@ -1946,8 +2173,7 @@ fun CourseManageRoute(
     var cardHeight by remember { mutableFloatStateOf(0f) }
     var cardSnapshot by remember { mutableStateOf<TransitionLayerSnapshot?>(null) }
 
-    // 形变背景：整页按需录一层，缩放它而不是缩放实时页面。
-    // 露出部分由 MirroredSnapshotBackdrop 用同一张图的镜像补齐，不会透出下层内容。
+    // 形变背景：整页按需录制一层，缩放作用于快照而非实时页面，露出部分由镜像补齐。
     val pageLayer = rememberGraphicsLayer()
     var pageRecordRequest by remember { mutableIntStateOf(0) }
     val pageLastRecorded = remember { intArrayOf(-1) }
@@ -1969,7 +2195,7 @@ fun CourseManageRoute(
     var pendingAutoExitDeleteIds by remember { mutableStateOf(setOf<String>()) }
     /** 进编辑形变前藏掉的源卡片：先藏再截整页，快照里才不会留下它 */
     var hiddenCourseIds by remember { mutableStateOf(setOf<String>()) }
-    /** 编辑页是否已放行展开动画（先上屏卡态、藏源卡、拍快照，再开跑） */
+    /** 编辑页是否已放行展开动画（上屏卡态、隐藏源卡、拍摄快照之后） */
     var editMorphStarted by remember { mutableStateOf(false) }
 
     var showShortcutMenu by remember { mutableStateOf(false) }
@@ -2025,7 +2251,7 @@ fun CourseManageRoute(
 
     val managePageBlurRadius = remember { Animatable(0f) }
 
-    // 圆角：Android 读系统真实圆角（自由小窗固定 20dp）；iOS/桌面返回 0 = 不裁切
+    // 圆角：统一从屏幕圆角入口取值，读不到时四角兜底 20dp
     val screenCornerRadius = rememberScreenCornerRadiiPx()
 
     // 二级编辑页独立采样源；快捷菜单采课程管理页的内容层（空层渲染不出材质）
@@ -2039,8 +2265,8 @@ fun CourseManageRoute(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    // renderEffect 在绘制阶段赋半径，避免动画每帧重组整页
-                    // 背景快照就位后编辑形变的模糊交给快照层；快捷菜单模糊仍走实时页
+                    // renderEffect 在绘制阶段赋半径，避免动画每帧重组整页；
+                    // 背景快照就位后编辑形变的模糊交给快照层，快捷菜单模糊仍走实时页
                     val blurAnim =
                         if (shortcutMenuBlurRadius.value > 0.01f) shortcutMenuBlurRadius.value
                         else if (editBackgroundSnapshot == null) managePageBlurRadius.value
@@ -2067,10 +2293,23 @@ fun CourseManageRoute(
             DocumentPageScaffold(
                 title = ChromeStr.courseManage(),
                 onBack = { router.popBack() },
+                recordKey = remember(
+                    coursesVersion, hiddenCourseIds, shrinkingCourseIds,
+                    showEditScreen, showShortcutMenu, showDeleteConfirmDialog,
+                    courseDialogVisible, editingCourse?.id,
+                ) {
+                    listOf(
+                        coursesVersion, hiddenCourseIds, shrinkingCourseIds,
+                        showEditScreen, showShortcutMenu, showDeleteConfirmDialog,
+                        courseDialogVisible, editingCourse?.id,
+                    )
+                },
+                mustRecord = remember(manageGridState) { { manageGridState.isScrollInProgress } },
             ) { scrollBehavior, liquidGlassBackdrop ->
                 SideEffect { managePageBackdrop = liquidGlassBackdrop }
                 CourseManageScreen(
                     scrollBehavior = scrollBehavior,
+                    gridState = manageGridState,
                     hiddenCourseIds = hiddenCourseIds,
                     shrinkingCourseIds = shrinkingCourseIds,
                     sectionTimes = sectionTimes,
@@ -2115,11 +2354,11 @@ fun CourseManageRoute(
                             cardColor = color
                             cardAlpha = alpha
                             cardSnapshot = snapshot
-                            // 打开即视为编辑过
+                            // 打开即视为已编辑
                             editedCourseIds = editedCourseIds + courses.map { it.id }
                             editMorphStarted = false
-                            // 先让编辑页以「起点卡态」上屏（画的正是这些卡），同帧再藏源卡：
-                            // 屏幕看不出变化，随后拍的整页快照里也就没有源卡。
+                            // 先让编辑页以起点卡态上屏并绘制同一批卡，同帧隐藏源卡，
+                            // 随后拍摄的整页快照不含源卡。
                             showEditScreen = true
                             hiddenCourseIds = courses.map { it.id }.toSet()
                             val background = capturePageSnapshot()
@@ -2134,13 +2373,16 @@ fun CourseManageRoute(
                             launch {
                                 managePageBlurRadius.animateTo(
                                     targetValue = 12f,
-                                    animationSpec = tween(580, easing = OobeQuartOutEasing)
+                                    animationSpec = tween(MORPH_OPEN_MILLIS, easing = OobeQuartOutEasing)
                                 )
                             }
                             launch {
                                 editBackgroundScale.animateTo(
                                     targetValue = MORPH_BACKGROUND_SHRINK,
-                                    animationSpec = tween(580, easing = OobeQuartOutEasing)
+                                    animationSpec = tween(
+                                        MORPH_BACKGROUND_SCALE_OPEN_MILLIS,
+                                        easing = OobeQuartOutEasing,
+                                    )
                                 )
                             }
                         }
@@ -2181,13 +2423,16 @@ fun CourseManageRoute(
                         launch {
                             managePageBlurRadius.animateTo(
                                 targetValue = 0f,
-                                animationSpec = tween(340, easing = OobeCubicOutEasing)
+                                animationSpec = tween(MORPH_EXIT_MILLIS, easing = OobeCubicOutEasing)
                             )
                         }
                         launch {
                             editBackgroundScale.animateTo(
                                 targetValue = 1f,
-                                animationSpec = tween(340, easing = OobeCubicOutEasing)
+                                animationSpec = tween(
+                                    MORPH_BACKGROUND_SCALE_EXIT_MILLIS,
+                                    easing = OobeCubicOutEasing,
+                                )
                             )
                         }
                     }
@@ -2233,18 +2478,14 @@ fun CourseManageRoute(
                 onColorChanged = { colorRes ->
                     cardColor = Color(colorRes)
                 },
-                getOccupiedWeeks = { dayOfWeek, startSection, endSection, excludeIds, startTime, endTime ->
-                    courseViewModel.getOccupiedWeeks(
-                        dayOfWeek = dayOfWeek,
-                        startSection = startSection,
-                        endSection = endSection,
-                        excludeIds = excludeIds.toSet(),
-                        startTime = startTime,
-                        endTime = endTime
+                getConflictHints = { dayOfWeek, startSection, endSection, weeks, excludeIds, startTime, endTime ->
+                    courseViewModel.getConflictHints(
+                        dayOfWeek, startSection, endSection, weeks, excludeIds.toSet(), startTime, endTime
                     )
                 },
                 liquidGlassBackdrop = editLiquidGlassBackdrop,
-                sectionTimes = sectionTimes
+                sectionTimes = sectionTimes,
+                totalWeeks = totalWeeks,
             )
         }
 
@@ -2283,7 +2524,8 @@ fun CourseManageRoute(
                             scaleX = shortcutMenuCardScale.value
                             scaleY = shortcutMenuCardScale.value
                         }
-                        .drawWithContent {
+                        // drawWithCache：Path 仅在尺寸变化时重建，避免每帧新建
+                        .drawWithCache {
                             val cornerRadius = 16.dp.toPx()
                             val cardPath = Path().apply {
                                 addContinuousRoundRect(
@@ -2292,7 +2534,9 @@ fun CourseManageRoute(
                                     cornerRadius = cornerRadius
                                 )
                             }
-                            clipPath(cardPath) { this@drawWithContent.drawContent() }
+                            onDrawWithContent {
+                                clipPath(cardPath) { this@onDrawWithContent.drawContent() }
+                            }
                         }
                 )
             }

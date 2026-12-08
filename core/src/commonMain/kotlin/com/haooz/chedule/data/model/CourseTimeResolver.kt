@@ -1,15 +1,87 @@
 package com.haooz.chedule.data.model
 
-/**
- * 课程节次→时间字符串的唯一解析器。
- *
- * 之前这段逻辑（自定义时间优先 / 上午下午晚间归属 / 时段映射）在 `CourseReminderHelper`
- * 与 4 个 widget provider 里各有一份，改一处极易漏改，正是"查课时间不对"类 bug 的温床。
- * 现在统一调用这里。
- *
- * 返回值：节次对应的 "HH:mm"，非法节次返回 null。
- */
+import com.haooz.chedule.data.util.CourseTimeSpan
+import com.haooz.chedule.data.util.parseHmMinutes
+
+/** 节次→时间字符串的唯一解析器；自定义时间优先，非法节次返回 null。 */
 object CourseTimeResolver {
+
+    /**
+     * 两门课（或「待录时段 vs 现有课」）是否在时间上重叠——全项目唯一的冲突时间判定。
+     *
+     * 用实际生效时间做分钟级比较：自定义起止时间优先，否则用节次表换算；任一方
+     * 时间无法确定时回退节次区间比较。相邻（end == start）不算冲突。
+     *
+     * @param sectionTimes 全局绝对节次号 -> "HH:mm-HH:mm"
+     * @param aStart/aEnd 第一组自定义时间；为空时使用对应节次表
+     * @param bStart/bEnd 第二组自定义时间；为空时使用对应节次表
+     */
+    fun timeOverlaps(
+        aStartSection: Int, aEndSection: Int, aStart: String?, aEnd: String?,
+        bStartSection: Int, bEndSection: Int, bStart: String?, bEnd: String?,
+        sectionTimes: Map<Int, String>,
+    ): Boolean {
+        val aS = effectiveMinutes(aStart, sectionTimes[aStartSection], isEnd = false)
+        val aE = effectiveMinutes(aEnd, sectionTimes[aEndSection], isEnd = true)
+        val bS = effectiveMinutes(bStart, sectionTimes[bStartSection], isEnd = false)
+        val bE = effectiveMinutes(bEnd, sectionTimes[bEndSection], isEnd = true)
+        return if (aS != null && aE != null && bS != null && bE != null) {
+            CourseTimeSpan.overlaps(aS, aE, bS, bE)
+        } else {
+            aStartSection <= bEndSection && aEndSection >= bStartSection
+        }
+    }
+
+    /** 两门课程对象的时间是否重叠（从 Course 取自定义时间/节次）。 */
+    fun timeOverlaps(a: Course, b: Course, sectionTimes: Map<Int, String>): Boolean = timeOverlaps(
+        a.startSection, a.endSection,
+        a.customStartTime.takeIf { a.hasValidCustomTime() },
+        a.customEndTime.takeIf { a.hasValidCustomTime() },
+        b.startSection, b.endSection,
+        b.customStartTime.takeIf { b.hasValidCustomTime() },
+        b.customEndTime.takeIf { b.hasValidCustomTime() },
+        sectionTimes,
+    )
+
+    /** 实际起止分钟；跨午夜的结束时间补到次日。 */
+    fun minuteRange(course: Course, sectionTimes: Map<Int, String>): Pair<Int, Int>? {
+        val start = effectiveMinutes(
+            course.customStartTime.takeIf { course.hasValidCustomTime() },
+            sectionTimes[course.startSection],
+            isEnd = false,
+        ) ?: return null
+        val end = effectiveMinutes(
+            course.customEndTime.takeIf { course.hasValidCustomTime() },
+            sectionTimes[course.endSection],
+            isEnd = true,
+        ) ?: return null
+        return start to if (end <= start) end + 24 * 60 else end
+    }
+
+    fun startMinutes(course: Course, sectionTimes: Map<Int, String>): Int? =
+        minuteRange(course, sectionTimes)?.first
+
+    /** 两门课的活跃周次是否有交集（统一用 Course.isActiveInWeek 口径）。 */
+    fun weeksIntersect(a: Course, b: Course): Boolean {
+        val candidates = buildSet {
+            addAll(a.selectedWeeks)
+            addAll(b.selectedWeeks)
+            for (w in a.startWeek..a.endWeek) add(w)
+            for (w in b.startWeek..b.endWeek) add(w)
+        }
+        return candidates.any { a.isActiveInWeek(it) && b.isActiveInWeek(it) }
+    }
+
+    /** 自定义时间非空优先，否则取节次表时间段的一端（isEnd 决定取左/右）；都拿不到返回 null。 */
+    private fun effectiveMinutes(custom: String?, sectionRange: String?, isEnd: Boolean): Int? {
+        val fromSection = if (isEnd) {
+            sectionRange?.substringAfter("-", "")
+        } else {
+            sectionRange?.substringBefore("-")
+        }
+        val raw = custom?.takeIf { it.isNotBlank() } ?: fromSection?.trim()
+        return raw?.takeIf { it.isNotBlank() }?.let(::parseHmMinutes)
+    }
 
     /** 课程开始时间（如 "08:00"）；自定义时间优先 */
     fun getStartTime(course: Course, repository: PeriodTimeSource): String? {
@@ -41,14 +113,8 @@ object CourseTimeResolver {
     }
 
     /**
-     * 「上课提醒节次范围」判定。
-     *
-     * 范围先换算成一个**时间窗**：`startSection` 的上课时间 ~ `endSection` 的下课时间
-     * （`endSection <= 0` 表示不设上限），再拿**课程自己的上课时间**落点判断。
-     * 这样自定义时间的课也能被范围屏蔽，不再有「按节次过滤跳过自定义时间课」的例外。
-     *
-     * 节次时间表缺失或异常（旧数据、未配置的节次）时退回按 [Course.startSection] 比较；
-     * 此时自定义时间的课定位不到节次，保持提醒 —— 宁可多提醒，不漏提醒。
+     * 上课提醒节次范围判定：换算为时间窗后按课程实际上课时间判断，自定义时间的课也能被屏蔽。
+     * 节次表缺失时退回按 [Course.startSection] 比较，宁可多提醒。
      */
     fun isInReminderSections(
         course: Course,
@@ -62,7 +128,7 @@ object CourseTimeResolver {
         val windowStart = sectionStartMinutes(sectionTimes, startSection)
         val windowEnd = if (endSection <= 0) Int.MAX_VALUE
         else sectionEndMinutes(sectionTimes, endSection)
-        val courseStart = getStartTime(course, repository)?.let(::parseMinutes)
+        val courseStart = getStartTime(course, repository)?.let(::parseHmMinutes)
 
         if (windowStart != null && windowEnd != null &&
             courseStart != null && windowStart <= windowEnd
@@ -78,32 +144,17 @@ object CourseTimeResolver {
     }
 
     private fun sectionStartMinutes(sectionTimes: Map<Int, String>, section: Int): Int? =
-        sectionTimes[section]?.substringBefore("-")?.trim()?.let(::parseMinutes)
+        sectionTimes[section]?.substringBefore("-")?.trim()?.let(::parseHmMinutes)
 
     private fun sectionEndMinutes(sectionTimes: Map<Int, String>, section: Int): Int? =
-        sectionTimes[section]?.substringAfter("-", "")?.trim()?.let(::parseMinutes)
-
-    /** "HH:mm" → 当日分钟数；非法返回 null */
-    private fun parseMinutes(value: String): Int? {
-        val parts = value.split(":")
-        if (parts.size != 2) return null
-        val hour = parts[0].toIntOrNull() ?: return null
-        val minute = parts[1].toIntOrNull() ?: return null
-        if (hour !in 0..23 || minute !in 0..59) return null
-        return hour * 60 + minute
-    }
+        sectionTimes[section]?.substringAfter("-", "")?.trim()?.let(::parseHmMinutes)
 }
 
 /**
  * 节次→时间解析所需的最小能力集。
  *
- * `CourseTimeResolver` 原本直接把 `CourseRepository` 当参数类型，而它是强 Android 依赖
- * （构造要 `Context`、内部全是 SharedPreferences），跟着进 commonMain 会直接阻断 iOS 目标。
- * 这里只把它真正用到的能力抽成接口：Android 侧由 `CourseRepository` 实现（签名本来就
- * 完全一致，不需要改实现），iOS / 桌面侧将来各自提供一个 actual 实现即可。
- *
- * 调用方（CourseReminderHelper 与 4 个 widget）传的还是 CourseRepository 实例，
- * 向上转型自动完成，调用点无需改动。
+ * 抽成接口是为了让 commonMain 不依赖 Android：`CourseRepository` 实现它，调用方
+ * （CourseReminderHelper 与 4 个 widget）传实例即可，向上转型自动完成。
  */
 interface PeriodTimeSource {
     /** period 取 "morning" / "afternoon" / "evening"；返回 节次 → "HH:mm-HH:mm" */

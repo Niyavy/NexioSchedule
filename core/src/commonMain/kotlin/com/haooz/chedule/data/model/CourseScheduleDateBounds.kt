@@ -95,27 +95,19 @@ object CourseScheduleDateBounds {
                 // rather than stretching the regular schedule scan over an arbitrary date gap.
                 if (lastDate != firstDate) return@mapNotNull null
                 val datePosition = TeachingWeekReorganization.mapDate(semesterStartDate, firstDate, rules)
-                // 跟随的是绝对日期，周次按当前课表现算；老数据没有 followDate 才回退到存的周次
+                // 跟随的是绝对日期，周次按当前课表现算
                 val followDate = entry.followLocalDate()
                 val followPosition = followDate?.let {
                     TeachingWeekReorganization.mapDate(semesterStartDate, it, rules)
                 }
-                val explicitPauseMapping = followDate != null ||
-                    (entry.followWeek > 0 && entry.followWeekday in 1..7)
-                if (datePosition.isReorganizationPause && !explicitPauseMapping) return@mapNotNull null
-                val displayWeek = when {
-                    followPosition != null -> followPosition.week
-                    entry.followWeek > 0 -> entry.followWeek.toLong()
-                    else -> currentWeek.toLong() + datePosition.week - todayPosition.week
-                }
+                if (datePosition.isReorganizationPause && followDate == null) return@mapNotNull null
+                val displayWeek = followPosition?.week
+                    ?: (currentWeek.toLong() + datePosition.week - todayPosition.week)
                 if (displayWeek !in 1L..lastAllowedWeek.toLong()) return@mapNotNull null
-                val legacyDay = entry.followWeekday.takeIf { it in 1..7 }
-                val displayDay = when {
-                    followPosition?.weekday != null -> followPosition.weekday
-                    legacyDay != null -> legacyDay
-                    followDate != null -> followDate.dayOfWeek.isoDayNumber
-                    else -> datePosition.weekday ?: firstDate.dayOfWeek.isoDayNumber
-                }
+                val displayDay = followPosition?.weekday
+                    ?: followDate?.dayOfWeek?.isoDayNumber
+                    ?: datePosition.weekday
+                    ?: firstDate.dayOfWeek.isoDayNumber
                 if (courses.any {
                         it.dayOfWeek == displayDay && it.isActiveInWeek(displayWeek.toInt())
                     }
@@ -157,7 +149,7 @@ object CourseScheduleDateBounds {
         ) 2L else 1L
         val stepDays = stepWeeks * 7L
         val firstCalendarWeek = weeks.first.toLong() + weekOffset
-        val firstEpochDay = semesterStartMonday.toEpochDays().toLong() +
+        val firstEpochDay = semesterStartMonday.toEpochDays() +
             (firstCalendarWeek - 1L) * 7L + (course.dayOfWeek - 1).toLong()
         val occurrenceCount = (weeks.last.toLong() - weeks.first.toLong()) / stepWeeks
         val lastEpochDay = firstEpochDay + occurrenceCount * stepDays
@@ -260,7 +252,7 @@ object CourseScheduleDateBounds {
         val firstCalendarWeek = TeachingWeekReorganization
             .originalWeekForTeachingWeek(firstEffective, rules) ?: return null
         if (TeachingWeekReorganization.originalWeekForTeachingWeek(lastEffective, rules) == null) return null
-        val firstEpochDay = semesterStartMonday.toEpochDays().toLong() +
+        val firstEpochDay = semesterStartMonday.toEpochDays() +
             (firstCalendarWeek - 1L) * 7L + (course.dayOfWeek - 1).toLong()
         val stepDays = stepWeeks * 7L
         val patternOccurrenceCount = (lastEffective - firstEffective) / stepWeeks

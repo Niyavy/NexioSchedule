@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -35,23 +36,24 @@ import com.haooz.chedule.ui.components.text.miuix.Text
 import com.haooz.chedule.ui.utils.screenWidthDp
 import kotlinx.coroutines.launch
 import com.haooz.nexioui.card.Card
+import com.haooz.nexioui.card.CardDefaults
 import com.haooz.nexioui.progressindicator.CircularProgressIndicator
 import com.haooz.nexioui.divider.HorizontalDivider
 import com.haooz.nexioui.button.FlatTextButton
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheet
+import com.haooz.softglass.backdrop.GlassBackdrop
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheetTablet
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
-/** 扫描到的手表（跨平台层只认名称与地址，不暴露平台类型） */
+/** 扫描到的手表；跨平台层只暴露名称与地址。 */
 data class WatchTarget(val name: String, val address: String)
 
 /**
- * 导出到手表的能力注入点。
+ * 导出到手表的能力注入点：蓝牙为 Android 专有，扫描与传输由宿主实现。
  *
- * 蓝牙是 Android 专有能力，`ui-shared` 只负责界面，真正的扫描/传输由宿主实现。
- * 未注入时用 [NoopWatchSyncController]，弹窗会显示「当前平台不支持」而不是崩溃。
+ * 未注入时使用 [NoopWatchSyncController]，弹窗显示「当前平台不支持」。
  */
 interface WatchSyncController {
     suspend fun scan(timeoutMs: Long = 8_000L): List<WatchTarget>
@@ -59,7 +61,7 @@ interface WatchSyncController {
     fun stopScan()
 }
 
-/** 未注入时的占位实现（桌面端 / iOS / Harmony 等无蓝牙通道的平台） */
+/** 无蓝牙通道平台的占位实现。 */
 object NoopWatchSyncController : WatchSyncController {
     override suspend fun scan(timeoutMs: Long): List<WatchTarget> = emptyList()
     override suspend fun send(target: WatchTarget, scheduleName: String): Result<Unit> =
@@ -69,11 +71,9 @@ object NoopWatchSyncController : WatchSyncController {
 }
 
 /**
- * 「导出到安卓手表」弹窗：扫一轮 BLE 广播，列出附近的 Nexio 手表，点一个就推整表。
+ * 「导出到安卓手表」弹窗：扫描 BLE 广播并列出附近手表，点击后推送整张课表。
  *
- * 内容装在一张固定高度的卡片里：上半区随状态切换（搜索 / 空态 / 列表滚动），
- * 「重新搜索」贴卡片底部常驻，不随列表滚动。本组件应由父级常驻挂载、用 [show] 驱动，
- * 否则发送途中切走会让协程随组合销毁而中断。
+ * 组件需由父级常驻挂载并以 [show] 驱动，否则发送途中协程会随组合销毁中断。
  */
 @Composable
 fun WatchSyncSheet(
@@ -81,10 +81,16 @@ fun WatchSyncSheet(
     scheduleName: String,
     controller: WatchSyncController,
     onDismiss: () -> Unit,
+    liquidGlassBackdrop: GlassBackdrop? = null,
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val isTablet = screenWidthDp() >= 600
+    // 与所有 bottom sheet 卡片同色。
+    val cardColors = CardDefaults.defaultColors(
+        color = if (!NexioTheme.isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF484848).copy(alpha = 0.5f),
+        contentColor = NexioTheme.colorScheme.onSurface,
+    )
 
     var scanning by remember { mutableStateOf(false) }
     var targets by remember { mutableStateOf(emptyList<WatchTarget>()) }
@@ -124,6 +130,7 @@ fun WatchSyncSheet(
         applyScanResult(runCatching { controller.scan() })
     }
 
+    val contentScroll = rememberScrollState()
     val content: @Composable () -> Unit = {
         Column(
             modifier = Modifier
@@ -149,6 +156,7 @@ fun WatchSyncSheet(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(0.dp),
+                colors = cardColors,
             ) {
                 Column(
                     modifier = Modifier
@@ -185,9 +193,9 @@ fun WatchSyncSheet(
                             else -> Column(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .overScrollVertical()
+                                    .scrollEdge(contentScroll)
                                     .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(contentScroll)
                                     .padding(vertical = 4.dp),
                             ) {
                                 if (lastSentName.isNotBlank()) {
@@ -254,6 +262,19 @@ fun WatchSyncSheet(
         }
     }
 
+    // 扫描结果、发送状态与错误文案都会改变像素。
+    val contentRecordKey = remember(
+        scanning, targets, sendingTarget, error, sentAddresses, lastSentName, scheduleName,
+    ) {
+        listOf(
+            scanning, targets, sendingTarget, error, sentAddresses, lastSentName, scheduleName,
+        )
+    }
+    // 扫描 / 发送中的进度环持续转动，状态不变也会逐帧改变像素。
+    val contentMustRecord: () -> Boolean = remember(contentScroll) {
+        { scanning || sendingTarget != null || contentScroll.isScrollInProgress }
+    }
+
     if (isTablet) {
         BlurBottomSheetTablet(
             show = show,
@@ -268,7 +289,10 @@ fun WatchSyncSheet(
             show = show,
             title = BackupStr.watchSyncTitle(),
             dimBackground = true,
+            liquidGlassBackdrop = liquidGlassBackdrop,
             onDismissRequest = dismiss,
+            contentRecordKey = contentRecordKey,
+            contentMustRecord = contentMustRecord,
         ) {
             content()
         }

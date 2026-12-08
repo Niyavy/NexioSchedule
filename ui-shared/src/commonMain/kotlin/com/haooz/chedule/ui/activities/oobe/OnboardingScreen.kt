@@ -20,20 +20,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,21 +45,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -72,10 +64,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -94,26 +83,22 @@ import com.haooz.chedule.i18n.PreferenceStr
 import com.haooz.chedule.ui.activities.PrivacyPolicyScreen
 import com.haooz.chedule.ui.activities.main.TabletTabTransitionSpec
 import com.haooz.nexioui.textbutton.TextButton
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.chedule.ui.components.DocumentPageScaffold
 import com.haooz.chedule.ui.components.text.miuix.Text
-import com.haooz.nexioui.motion.ArcBendShape
-import com.haooz.nexioui.motion.MORPH_BACKGROUND_DIM
-import com.haooz.nexioui.motion.arcBend
-import com.haooz.nexioui.motion.arcBendSupported
-import com.haooz.chedule.ui.navigation.NAV_BG_DIM
 import com.haooz.chedule.ui.navigation.NAV_ENTER_DURATION
 import com.haooz.chedule.ui.navigation.NAV_ENTER_EASING
 import com.haooz.chedule.ui.navigation.NAV_EXIT_DURATION
 import com.haooz.chedule.ui.navigation.NAV_EXIT_EASING
 import com.haooz.chedule.ui.navigation.NAV_PARALLAX
+import com.haooz.chedule.ui.navigation.NAV_BG_DIM
 import com.haooz.chedule.ui.navigation.rememberNavTransitionState
 import com.haooz.chedule.ui.utils.AppMaterialSettings
 import com.haooz.chedule.ui.utils.KEY_TODAY_INFO_CARDS
 import com.haooz.chedule.ui.utils.LocalLocationPermissionRequester
 import com.haooz.chedule.ui.utils.PredictiveBackSettings
-import com.haooz.chedule.ui.utils.ScreenCornerRadiiPx
 import com.haooz.chedule.ui.utils.clipDuringTransition
+import com.haooz.chedule.ui.utils.isAppDarkTheme
 import com.haooz.chedule.ui.utils.rememberScreenCornerRadiiPx
 import com.haooz.chedule.ui.utils.screenWidthDp
 import com.haooz.nexioui.window.isTabletWidth
@@ -129,9 +114,7 @@ import io.github.alexzhirkevich.compottie.rememberLottieComposition
 import io.github.alexzhirkevich.compottie.rememberLottiePainter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.PI
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import com.haooz.nexioui.card.Card
 import com.haooz.nexioui.checkbox.Checkbox
 import com.haooz.nexioui.checkbox.CheckboxDefaults
@@ -147,6 +130,13 @@ import com.haooz.nexioui.icon.extended.ChevronForward
 import com.haooz.nexioui.switchpreference.SwitchPreference
 import com.haooz.nexioui.navigationback.NavigationBackHandlerFor
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.DpOffset
+import com.haooz.chedule.ui.theme.AppNexioTheme
+import com.haooz.chedule.ui.theme.rememberAppThemeColors
+import com.haooz.chedule.ui.utils.LocalForcedDarkTheme
+import com.haooz.nexioui.iconbutton.IconButton
 
 /** 与设置页共用的偏好文件名。 */
 private const val PREFS_APP = "app_preferences"
@@ -173,15 +163,13 @@ internal val OobeBackgroundBrush = Brush.verticalGradient(
 private val OobeBackgroundBase = Color(0xFFEFF6FF)
 
 /**
- * OOBE 左右留白：手机沿用各元素的原值，平板按屏宽渐进加大。
- *
- * 与课程详情等内容页同一口径（600dp 起 20dp，每多 600dp 加 108dp），
- * 只取增量部分叠加到各元素原有的基础上，避免宽屏上卡片和按钮被拉得过散。
+ * OOBE 左右留白：手机沿用各元素的原值，平板按屏宽渐进加大
+ * 600dp 以下不动，600～1200dp 渐进增加最多 216dp
  */
 @Composable
 internal fun oobeHorizontalPadding(base: Dp): Dp {
     if (!isTabletWidth()) return base
-    val extra = ((screenWidthDp() - 600).coerceIn(0, 600) / 600f * 108).dp
+    val extra = ((screenWidthDp() - 600).coerceIn(0, 600) / 600f * 216).dp
     return base + extra
 }
 
@@ -268,12 +256,19 @@ internal class OobeSetupState {
         appPrefs.getBoolean(PredictiveBackSettings.KEY_PREDICTIVE_BACK_ANIMATION, true)
     )
     var defaultHomepage by mutableStateOf(repository.getDefaultHomepage())
+    var mainUiStyle by mutableStateOf(repository.getMainUiStyle())
     var materialLevel by mutableStateOf(AppMaterialSettings.level)
 
     /** 默认首页立刻落盘：选择结果要在引导结束后仍然生效。 */
     fun selectDefaultHomepage(value: String) {
         defaultHomepage = value
         repository.setDefaultHomepage(value)
+    }
+
+    /** 主界面风格同样立刻落盘：默认 / 沉浸。 */
+    fun selectMainUiStyle(value: String) {
+        mainUiStyle = value
+        repository.setMainUiStyle(value)
     }
 }
 
@@ -300,6 +295,7 @@ internal fun OnboardingLanguageScreen(
 ) {
     // 卡片矩形只在点击时读一次，用普通 Map：写快照状态只会带来无意义的失效与开销
     val cardRects = remember { mutableMapOf<LanguagePref, Rect>() }
+    val actionBarBackdrop = rememberLayerBackdrop()
 
     Column(
         modifier = modifier
@@ -309,9 +305,9 @@ internal fun OnboardingLanguageScreen(
             .windowInsetsPadding(WindowInsets.safeDrawing),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        OobeActionBar(showBack = true, onBack = onBack)
+        OobeActionBar(showBack = true, backdrop = actionBarBackdrop, onBack = onBack)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            StandardPage(LanguageStep) {
+            StandardPage(LanguageStep, playLottie = true) {
                 LanguageCard(
                     hidden = hidden,
                     onSelect = { pref -> cardRects[pref]?.let { onPick(pref, it) } },
@@ -323,13 +319,11 @@ internal fun OnboardingLanguageScreen(
 }
 
 /**
- * 设置页：协议与声明 → 基础设置 → 位置服务（仅开启天气时）→ 完成页。
- *
- * 页内切换与平板端主 tab 同一套参数：新旧两页共存，按进度交叉缩放、淡变、模糊。
- *
+ * 设置页：协议与声明 → 基础设置 → 位置服务（仅开启天气时）→ 完成页；页内切换与平板主 tab 同套参数（新旧两页交叉缩放、淡变、模糊）。
  * @param onFinishRequest 点击「开始使用」，退场动画由宿主统一处理
  * @param onReachedFinishPage 完成页入场结束后回调，宿主据此开始加载主界面
- * @param settled 翻转是否已落定；未落定时不录玻璃层、底部按钮也不出现
+ * @param settled 形变是否已落定；落定前底部按钮不可点
+ * @param playLottie 顶部插图是否可以开播：跟随形变进度提前放行，不必等整段动画落定
  * @param mainContentLoaded 主界面是否已加载完成，完成页的「开始使用」等它加载完才出现
  */
 @Composable
@@ -339,6 +333,7 @@ internal fun OnboardingSetupScreen(
     onFinishRequest: () -> Unit,
     onReachedFinishPage: () -> Unit = {},
     settled: Boolean = true,
+    playLottie: Boolean = true,
     mainContentLoaded: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -348,18 +343,15 @@ internal fun OnboardingSetupScreen(
     val stepIndex = state.step.coerceIn(0, lastStep)
     val current = steps[stepIndex]
 
-    // 切页进度：0 = 完全是旧页，1 = 完全是新页。shownStep 是正在显示的那一页，
-    // fromStep 只在过渡期间有值，过渡结束即清空
     var shownStep by remember { mutableIntStateOf(stepIndex) }
     var fromStep by remember { mutableIntStateOf(-1) }
-    // 每次换页都换一个从 0 起的新进度实例：新实例的第一帧就是 0。
-    // 用 snapTo(0f) 复位会晚一帧生效，那一帧还会按旧值 1 画一次，看起来就是闪一下
-    val initialShownStep = remember { shownStep }
+    var everSwitched by remember { mutableStateOf(false) }
     val stepProgress = remember(shownStep) {
-        Animatable(if (shownStep == initialShownStep) 1f else 0f)
+        Animatable(if (everSwitched) 0f else 1f)
     }
     LaunchedEffect(stepIndex) {
         if (stepIndex == shownStep) return@LaunchedEffect
+        everSwitched = true
         fromStep = shownStep
         shownStep = stepIndex
     }
@@ -371,17 +363,15 @@ internal fun OnboardingSetupScreen(
         fromStep = -1
     }
 
-    // 完成页没有正文卡片：图标与字标直接铺在流光背景上，底色让给流光。
-    // 判据必须取正在显示的页（shownStep）而不是目标页（stepIndex）：后者在点「继续」
-    // 的那一帧就翻了，会把底色提前撤掉，而下一页还没淡入 —— 一样是闪
     val shown = steps[shownStep.coerceIn(0, lastStep)]
     val finishIncoming = shown.kind == OobeKind.Finish
 
     val requestLocationPermission = LocalLocationPermissionRequester.current
     val blurSupported = remember { isRenderEffectSupported() }
 
-    // 完成页的按钮要等主界面加载完；其它页只看翻页是否落定
-    val buttonVisible = settled && (current.kind != OobeKind.Finish || mainContentLoaded)
+    // 完成页的按钮要等主界面加载完；其它页的按钮跟内容一起淡入，不必等形变落定
+    // （contentAlpha 在形变 60% 就满，等落定会先亮着文字、再单独冒一个按钮出来）
+    val buttonVisible = current.kind != OobeKind.Finish || mainContentLoaded
     val buttonAlpha by animateFloatAsState(
         targetValue = if (buttonVisible) 1f else 0f,
         animationSpec = tween(320),
@@ -397,7 +387,6 @@ internal fun OnboardingSetupScreen(
     }
 
     // 隐私政策在本层内就地展开，不走宿主路由，避免返回键被两处处理。
-    // 转场与 AppNavHost 完全一致：上层 (1-p)W、下层 -parallax·p·W、黑幕 dim·p
     var policyPresent by remember { mutableStateOf(false) }
     var policyOpen by remember { mutableStateOf(false) }
     val policyProgress = rememberNavTransitionState(initialValue = 0f)
@@ -429,8 +418,6 @@ internal fun OnboardingSetupScreen(
         }
     }
 
-    // 页内返回：先回上一页；第一页的系统返回交给外层翻转层跟手处理（见 OnboardingFlow），
-    // 顶栏返回按钮仍走 onBack()。完成页不允许返回。
     NavigationBackHandlerFor(
         enabled = !policyOpen && current.kind != OobeKind.Finish && state.step > 0,
         onBackCompleted = { state.step-- },
@@ -444,6 +431,46 @@ internal fun OnboardingSetupScreen(
 
     // 下拉菜单的采样源：录下引导层自身（渐变底 + 卡片），弹窗按这层做玻璃
     val dropdownBackdrop = rememberLayerBackdrop()
+    // 页内开关、同意态、默认首页、主界面风格、材质档与深浅色都不经过动画，靠指纹补录那一帧即可
+    val darkTheme = isAppDarkTheme()
+    val dropdownRecordKey = remember(
+        shownStep,
+        fromStep,
+        finishIncoming,
+        darkTheme,
+        state.agreed,
+        state.weatherOn,
+        state.locationOn,
+        state.predictiveBackOn,
+        state.defaultHomepage,
+        state.mainUiStyle,
+        state.materialLevel,
+    ) {
+        listOf(
+            shownStep,
+            fromStep,
+            finishIncoming,
+            darkTheme,
+            state.agreed,
+            state.weatherOn,
+            state.locationOn,
+            state.predictiveBackOn,
+            state.defaultHomepage,
+            state.mainUiStyle,
+            state.materialLevel,
+        )
+    }
+    // 切页动画在绘制期推进，按上一帧的进度判断变化即可在落定帧补录；
+    // 完成页的流光与字标常驻逐帧，只有它需要一直录
+    val dropdownMustRecord: () -> Boolean = remember(stepProgress, finishIncoming) {
+        var lastProgress = Float.NaN
+        {
+            val p = stepProgress.value
+            val moved = p != lastProgress
+            lastProgress = p
+            finishIncoming || moved
+        }
+    }
 
     // 透明 Scaffold 只为给基础设置里的下拉菜单提供本地弹窗宿主（引导层在应用根 Scaffold 之外）
     Scaffold(
@@ -457,7 +484,7 @@ internal fun OnboardingSetupScreen(
                 Modifier
                     .fillMaxSize()
                     // 被完全盖住时停绘；层仍留在组合里，状态不丢
-                    .drawWithContent { if (policyProgress.value < 0.999f) drawContent() }
+                    .drawWithContent { if (policyProgress.value < 1f) drawContent() }
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
                         layout(placeable.width, placeable.height) {
@@ -469,11 +496,15 @@ internal fun OnboardingSetupScreen(
                     },
             ) {
                 // 整屏录一层：不透明的渐变底必须在层内，玻璃按钮才采得到东西。
-                // 翻转期间不录——内容每帧都在重画，跟着重录纯属浪费
+                // 形变期间也挂采样层，否则顶栏返回键采不到背景、没有玻璃效果。
                 Box(
-                    Modifier.fillMaxSize().then(
-                        if (settled) Modifier.layerBackdrop(dropdownBackdrop) else Modifier,
-                    ),
+                    Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(
+                            dropdownBackdrop,
+                            recordKey = dropdownRecordKey,
+                            mustRecord = dropdownMustRecord,
+                        ),
                 ) {
                     // 实色垫底：底部玻璃按钮采样的是这一层，整层透明会让它采到空气、
                     // 渲染成一块没有内容的玻璃。所有页面都垫，完成页叠在上面的流光也才有底
@@ -487,15 +518,35 @@ internal fun OnboardingSetupScreen(
                         },
                     )
 
-                    // 完成页：与欢迎页同一套流光 + 图标 / 字标，随切页进度整体淡入。
-                    // 流光必须画在这一层里（而不是宿主那层），否则玻璃按钮又采不到
+                    // 完成页用首页那套 HyperOS 光场（与欢迎页同一渲染链），随切页进度淡入；
+                    // 流光与字标（光场 shader 绘制）都须留在这一层，玻璃按钮才采得到。
                     if (finishIncoming) {
+                        val finishGlowState = remember {
+                            HyperOSBackdropState().apply {
+                                // 完成页不要重播入场，直接停在欢迎页流光的稳定态。
+                                lightProgress = 1f
+                                rippleProgress = 1f
+                                rippleOpacity = 1f
+                                waveProgress = 1.2f
+                                waveOpacity = 0.8f
+                                waveCenterY = 0.5f
+                                // 字标交给光场：与欢迎页同一套纹理/流光，停在入场完成态
+                                logoOpacity = 1f
+                                logoScale = 1f
+                                logoYRef = 0f
+                                buttonShadowAlpha = 0f
+                                settingProgress = 0f
+                            }
+                        }
                         Box(
                             Modifier
                                 .fillMaxSize()
                                 .graphicsLayer { alpha = stepProgress.value },
                         ) {
-                            OnboardingWelcomeBackdrop()
+                            HyperOSWelcomeBackdrop(
+                                state = finishGlowState,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                         OobeFinishHero(
                             desc = shown.desc,
@@ -509,13 +560,6 @@ internal fun OnboardingSetupScreen(
                             .windowInsetsPadding(WindowInsets.safeDrawing),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        OobeActionBar(
-                            showBack = current.kind != OobeKind.Finish,
-                            onBack = {
-                                if (stepIndex == 0) onBack() else state.step = stepIndex - 1
-                            },
-                        )
-
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             val from = fromStep
                             if (from in steps.indices) {
@@ -526,6 +570,8 @@ internal fun OnboardingSetupScreen(
                                     old = true,
                                     progress = { stepProgress.value },
                                     blurSupported = blurSupported,
+                                    // 与当前页共用同一条开播时机（形变到 1/3 行程即可）
+                                    playLottie = playLottie,
                                     onOpenPrivacyPolicy = { openPolicy() },
                                 )
                             }
@@ -536,6 +582,7 @@ internal fun OnboardingSetupScreen(
                                 old = false,
                                 progress = { stepProgress.value },
                                 blurSupported = blurSupported,
+                                playLottie = playLottie,
                                 onOpenPrivacyPolicy = { openPolicy() },
                             )
 
@@ -546,8 +593,8 @@ internal fun OnboardingSetupScreen(
                                     onAgreedChange = { state.agreed = it },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
-                                        // 页面层 zIndex = 1，这里必须更高，否则整页透明区域会吃掉点击
                                         .zIndex(2f)
+                                        .graphicsLayer { alpha = stepProgress.value }
                                         .padding(bottom = 16.dp),
                                 )
                             }
@@ -558,6 +605,22 @@ internal fun OnboardingSetupScreen(
                     }
                 }
 
+                // 返回键与「继续」共用 dropdownBackdrop，且都置于录制层外，避免按钮入采样源形成循环采样。
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+                ) {
+                    OobeActionBar(
+                        showBack = current.kind != OobeKind.Finish,
+                        backdrop = dropdownBackdrop,
+                        onBack = {
+                            if (stepIndex == 0) onBack() else state.step = stepIndex - 1
+                        },
+                    )
+                }
+
                 OobePrimaryButton(
                     text = if (current.kind == OobeKind.Finish) {
                         OnboardingStr.start()
@@ -565,10 +628,18 @@ internal fun OnboardingSetupScreen(
                         OnboardingStr.next()
                     },
                     backdrop = dropdownBackdrop,
-                    enabled = buttonVisible && (current.kind != OobeKind.Terms || state.agreed),
+                    // 按钮在形变途中就露出来了，但那时页面还没铺满、下层语言页也点得到，
+                    // 所以要等落定才可点
+                    enabled = settled && buttonVisible &&
+                        (current.kind != OobeKind.Terms || state.agreed),
+                    // 「开始使用」：白色填充 + 黑色文字
+                    primary = true,
+                    fillColor = if (current.kind == OobeKind.Finish) Color.White else null,
+                    textColor = if (current.kind == OobeKind.Finish) Color(0xFF000000) else null,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        // 出现时轻微上浮淡入，别在翻转尾巴上先冒出来
+                        // 完成页等主界面加载完再轻微上浮淡入；其它页 alpha 早已是 1，
+                        // 跟着外层 contentAlpha 一起露脸
                         .graphicsLayer {
                             alpha = buttonAlpha
                             translationY = (1f - buttonAlpha) * 10.dp.toPx()
@@ -595,7 +666,7 @@ internal fun OnboardingSetupScreen(
                 // 黑幕只压暗下层，不压当前页
                 Box(
                     Modifier.fillMaxSize().drawBehind {
-                        val a = if (policyProgress.value < 0.999f) {
+                        val a = if (policyProgress.value < 1f) {
                             NAV_BG_DIM * policyProgress.value
                         } else {
                             0f
@@ -662,6 +733,7 @@ private fun OobeStepPage(
     old: Boolean,
     progress: () -> Float,
     blurSupported: Boolean,
+    playLottie: Boolean,
     onOpenPrivacyPolicy: () -> Unit,
 ) {
     Box(
@@ -685,7 +757,7 @@ private fun OobeStepPage(
                 }
             },
     ) {
-        OobeStepContent(step, state, backdrop, onOpenPrivacyPolicy)
+        OobeStepContent(step, state, backdrop, playLottie, onOpenPrivacyPolicy)
     }
 }
 
@@ -695,21 +767,25 @@ private fun OobeStepContent(
     page: OobeStep,
     state: OobeSetupState,
     backdrop: GlassBackdrop,
+    playLottie: Boolean,
     onOpenPrivacyPolicy: () -> Unit,
 ) {
     when (page.kind) {
         OobeKind.Terms -> StandardPage(
             page,
+            playLottie = playLottie,
             content = { TermsCard(onOpenPrivacyPolicy = onOpenPrivacyPolicy) },
         )
 
         OobeKind.Basic -> StandardPage(
             page,
+            playLottie = playLottie,
             content = { BasicSettingsCard(state, backdrop) },
         )
 
         OobeKind.Toggle -> StandardPage(
             page,
+            playLottie = playLottie,
             content = {
                 ToggleCard(
                     label = page.toggle ?: page.title,
@@ -719,7 +795,7 @@ private fun OobeStepContent(
             },
         )
 
-        // 完成页的图标 / 字标由本层单独铺（不进正文卡片），这里不再画东西
+        // 完成页字标由光场 shader 绘制，这里不画内容
         OobeKind.Finish -> Unit
 
         // 语言页是独立页面，不会走到这里
@@ -728,9 +804,8 @@ private fun OobeStepContent(
 }
 
 /**
- * 完成页：直接复用欢迎页的排版——图标落在 27%、字标落在 41%，下面就一句说明。
- *
- * 坐标按整屏算（不吃安全区、不进正文卡片），所以两页的图标与字标位置严格一致。
+ * 完成页说明文字：字标由光场 shader 画（与欢迎页同一套），中心在 41%，
+ * 行高约 47dp，说明落在字标下方。坐标按整屏算，不吃安全区。
  *
  * @param progress 切页进度，整页按它淡入
  */
@@ -746,26 +821,12 @@ private fun OobeFinishHero(
             // 进度只在绘制阶段读，淡入不触发重组
             .graphicsLayer { alpha = progress() },
     ) {
-        OobeAppIcon(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = maxHeight * 0.27f),
-        )
-        WelcomeWordmark(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = maxHeight * 0.41f + 13.dp),
-            alpha = { 1f },
-            scale = { 1f },
-            shimmer = true,
-        )
-        // 字标行高 47dp，往下留 27dp
         Text(
             text = desc(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = maxHeight * 0.41f + 13.dp + 74.dp)
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = oobeHorizontalPadding(32.dp)),
             fontSize = 14.sp,
             lineHeight = 20.sp,
             textAlign = TextAlign.Center,
@@ -775,8 +836,9 @@ private fun OobeFinishHero(
 }
 
 /**
- * 基础设置卡片：天气、预测性返回、默认首页、应用材质。
+ * 基础设置：天气单独一张卡（它决定后面还有没有位置服务页），其余选项一张卡。
  *
+ * 卡片内顺序：应用材质效果 → 主界面风格 → 默认首页 → 预测性返回动画。
  * 所有开关立即写盘——引导里改的就是真实偏好，不是草稿。
  */
 @Composable
@@ -790,517 +852,248 @@ private fun BasicSettingsCard(
         containerColor = Color.Transparent,
         selectedContainerColor = Color.Transparent,
     )
+    // 与设置页同口径：玻璃能力不完整（Android < 33）时档位锁进无材质
+    val materialLocked = !AppMaterialSettings.isGlassCapable()
+    val effectiveMaterialLevel =
+        if (materialLocked) AppMaterialSettings.NONE else state.materialLevel
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        SwitchPreference(
-            title = PreferenceStr.showWeather(),
-            summary = PreferenceStr.showWeatherSummary(),
-            checked = state.weatherOn,
-            onCheckedChange = {
-                state.weatherOn = it
-                appPrefs.edit { putBoolean(KEY_TODAY_INFO_CARDS, it) }
-            },
-        )
-        SwitchPreference(
-            title = PreferenceStr.predictiveBack(),
-            summary = PreferenceStr.predictiveBackSummary(),
-            checked = state.predictiveBackOn,
-            onCheckedChange = {
-                state.predictiveBackOn = it
-                PredictiveBackSettings.enabled = it
-                appPrefs.edit {
-                    putBoolean(PredictiveBackSettings.KEY_PREDICTIVE_BACK_ANIMATION, it)
-                }
-            },
-        )
-        OverlayDropdownMenu(
-            title = PreferenceStr.defaultHomepage(),
-            summary = PreferenceStr.defaultHomepageSummary(),
-            entry = DropdownEntry(
-                items = listOf(
-                    DropdownItem(
-                        text = CommonStr.today(),
-                        selected = state.defaultHomepage == HOMEPAGE_TODAY,
-                        onClick = { state.selectDefaultHomepage(HOMEPAGE_TODAY) },
-                    ),
-                    DropdownItem(
-                        text = PreferenceStr.schedule(),
-                        selected = state.defaultHomepage == HOMEPAGE_SCHEDULE,
-                        onClick = { state.selectDefaultHomepage(HOMEPAGE_SCHEDULE) },
-                    ),
-                )
-            ),
-            collapseOnSelection = true,
-            renderInRootScaffold = false,
-            liquidGlassBackdrop = backdrop,
-            dropdownColors = glassDropdownColors,
-        )
-        OverlayDropdownMenu(
-            title = PreferenceStr.appMaterialEffect(),
-            entry = DropdownEntry(
-                items = AppMaterialSettings.entries.map { (value, label) ->
-                    DropdownItem(
-                        text = label,
-                        selected = state.materialLevel == value,
-                        onClick = {
-                            AppMaterialSettings.apply(value)
-                            state.materialLevel = AppMaterialSettings.level
-                            appPrefs.edit {
-                                putString(AppMaterialSettings.KEY_APP_MATERIAL, state.materialLevel)
-                            }
-                        },
-                    )
-                }
-            ),
-            // 平台锁定档位时不给切换入口
-            enabled = AppMaterialSettings.lockedLevel == null,
-            collapseOnSelection = true,
-            renderInRootScaffold = false,
-            liquidGlassBackdrop = backdrop,
-            dropdownColors = glassDropdownColors,
-        )
-    }
-}
-
-// ── 语言卡 → 设置页的横向翻转 ───────────────────────────────────────────────
-// 正反面共用同一套几何（OobeFlipFrame），p = 0.5 交接时两面的尺寸与位置完全重合：
-//   正面：被点的语言卡，绕 Y 轴 0° → 180° 翻出去，同时宽高从卡片长到整屏；
-//   背面：下一页按整屏排版，缩到当前可见窗口后 180° → 360° 翻回来；
-//   横向 U 型侧摆：先摆出去再收回来，像把卡片拎起来翻了个面。
-
-/** 翻转角：整张卡绕自身竖轴翻 180°。 */
-private const val OobeFlipDegrees = 180f
-
-/**
- * 相机距离按屏宽取比例：固定 40dp 在手机上约为屏宽 1/10，pad 上却近了数倍，
- * 翻到 90° 时透视会把正反两面各自撑成宽梯形，两面同时露出。按比例可跨屏宽保持同一透视强度。
- */
-private const val OobeFlipCameraWidthRatio = 0.1f
-
-/** 翻转动效时长（毫秒）。 */
-internal const val OobeFlipMotionMs = 520
-
-/** 起放大相位：从点击（p = 0）就开始从卡片长到整屏。 */
-private const val OobeFlipGrowStart = 0f
-
-/** U 型侧摆幅度（相对卡片宽度）。 */
-private const val OobeFlipDipRatio = 0.5f
-
-/** 卡片圆角（dp），与 miuix Card 一致。 */
-private const val OobeFlipCardCornerDp = 20f
-
-/** 第二段：翻转中上下的最大收缩量（dp），背面协议页专用，保持原值。 */
-private const val OobeFlipMaxCurveDp = 110f
-
-/**
- * 第一段：正面语言卡「左内凹 → 右鼓起」的最大弯曲幅度（相对半高，无量纲）。
- * 用比例而不是 dp：卡片高度远小于屏高，按绝对像素限幅会让两段的弯度对不上。
- */
-private const val OobeFlipFrontBend = 0.35f
-
-/** 降级「模糊切换」的起始模糊（dp）与缩放幅度；落定时都归零。 */
-private const val OobeFallbackBlurDp = 12f
-private const val OobeFallbackShrink = 0.04f
-
-/** 弧度强度：起始与落定为直边，翻到中段最弯。两段曲线共用这条时间线。 */
-private fun oobeFlipCurve(p: Float): Float = sin(PI.toFloat() * p)
-
-/** 展开相位：平滑 0 → 1。正反面的宽高与圆角都读它，保证三者在同一条曲线上。 */
-private fun oobeFlipGrow(p: Float): Float {
-    val t = ((p - OobeFlipGrowStart) / (1f - OobeFlipGrowStart)).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
-}
-
-private fun oobeFlipWidth(p: Float, cardWidth: Float, screenWidth: Float): Float =
-    cardWidth + (screenWidth - cardWidth) * oobeFlipGrow(p)
-
-private fun oobeFlipHeight(p: Float, cardHeight: Float, screenHeight: Float): Float =
-    cardHeight + (screenHeight - cardHeight) * oobeFlipGrow(p)
-
-/**
- * 一帧的翻转几何，正反面共用。
- *
- * 每帧都要重算，用可变实例复用以避免逐帧分配。
- */
-private class OobeFlipFrame {
-
-    /** 卡片面在屏幕上的尺寸 */
-    var width = 0f
-    var height = 0f
-
-    /** 背面图层等比缩放 */
-    var scale = 1f
-
-    /** 背面可见窗口（图层像素）与其中中心（屏幕像素） */
-    var visibleWidth = 0f
-    var visibleHeight = 0f
-    var centerX = 0f
-    var centerY = 0f
-
-    /** 横向 U 型侧摆量 */
-    var dip = 0f
-
-    fun update(
-        p: Float,
-        cardLeft: Float,
-        cardTop: Float,
-        cardWidth: Float,
-        cardHeight: Float,
-        screenWidth: Float,
-        screenHeight: Float,
-    ) {
-        val grown = oobeFlipGrow(p)
-        width = oobeFlipWidth(p, cardWidth, screenWidth)
-        height = oobeFlipHeight(p, cardHeight, screenHeight)
-        // 缩放基准取宽度：grow = 0 时正好缩成卡片宽，grow = 1 时正好整屏
-        scale = if (screenWidth > 0f) (width / screenWidth).coerceAtLeast(0.0001f) else 1f
-        dip = cardWidth * OobeFlipDipRatio * sin(PI.toFloat() * p)
-        visibleWidth = width / scale
-        visibleHeight = height / scale
-        // 中心从卡片中心平移到屏幕中心，同时叠 U 型侧摆
-        val startCenterX = cardLeft + cardWidth / 2f
-        val startCenterY = cardTop + cardHeight / 2f
-        centerX = startCenterX + (screenWidth / 2f - startCenterX) * grown + dip
-        centerY = startCenterY + (screenHeight / 2f - startCenterY) * grown
-    }
-}
-
-/**
- * 语言卡 → 设置页的横向 3D 翻转层。
- *
- * @param progress 翻转进度，0 = 语言卡的裸卡态，1 = 设置页铺满整屏
- * @param cardRect 被点击的语言卡在窗口中的矩形
- * @param origin 语言页自身的 root 坐标，用于把 [cardRect] 换算到本层坐标
- * @param language 正面替身卡显示的语言文案
- */
-@Composable
-internal fun OobeFlipLayer(
-    progress: () -> Float,
-    cardRect: Rect,
-    origin: Offset,
-    language: LanguagePref,
-    page: @Composable () -> Unit,
-) {
-    // AGSL/SkSL 是这段转场唯一的实现路径；能力探测（含 shader 编译）只在组合期做一次。
-    val shaderAvailable = remember { arcBendSupported() }
-    // 只有 Android < 33（无 AGSL）或 shader 编译失败才降级成模糊淡入切换；
-    // 桌面 / iOS / 鸿蒙走 SkSL 跑同一份 shader，这里同样拿到 true。
-    if (!shaderAvailable) {
-        OobeBlurCrossfade(progress = progress, content = page)
-        return
-    }
-
-    val densityScope = LocalDensity.current
-    val cornerPx = with(densityScope) { OobeFlipCardCornerDp.dp.toPx() }
-    val maxCurvePx = with(densityScope) { OobeFlipMaxCurveDp.dp.toPx() }
-    val screenCorners = rememberScreenCornerRadiiPx()
-    val frame = remember { OobeFlipFrame() }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val screenWidth = constraints.maxWidth.toFloat()
-        val screenHeight = constraints.maxHeight.toFloat()
-        val screenWidthDp = with(densityScope) { screenWidth.toDp() }
-        val screenHeightDp = with(densityScope) { screenHeight.toDp() }
-
-        val cardLeft = cardRect.left - origin.x
-        val cardTop = cardRect.top - origin.y
-        val cardWidth = cardRect.width.coerceAtLeast(1f)
-        val cardHeight = cardRect.height.coerceAtLeast(1f)
-
-        val revealShape = remember(cardWidth, cardHeight, screenWidth, screenHeight, cornerPx) {
-            OobeFlipRevealShape(
-                progress = progress,
-                cardWidth = cardWidth,
-                cardHeight = cardHeight,
-                screenWidth = screenWidth,
-                screenHeight = screenHeight,
-                screenCorners = screenCorners,
-                cornerPx = cornerPx,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            SwitchPreference(
+                title = PreferenceStr.showWeather(),
+                summary = PreferenceStr.showWeatherSummary(),
+                checked = state.weatherOn,
+                onCheckedChange = {
+                    state.weatherOn = it
+                    appPrefs.edit { putBoolean(KEY_TODAY_INFO_CARDS, it) }
+                },
             )
         }
-        // 正面卡圆角按两个轴各自反向补偿，见 OobeFlipCardShape
-        val cardCornerShape = remember(cardWidth, cardHeight, screenWidth, screenHeight, cornerPx) {
-            OobeFlipCardShape(progress, cardWidth, cardHeight, screenWidth, screenHeight, cornerPx)
+        // 提示写在卡片外：下一页才要定位权限，先说明一句，免得到时候突然弹窗
+        if (state.weatherOn) {
+            Text(
+                text = OnboardingStr.weatherLocationHint(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 18dp 与卡片内标题文字左缘对齐
+                    .padding(start = 18.dp, end = 18.dp, top = 8.dp),
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = SummaryColor,
+            )
         }
+        Spacer(Modifier.height(10.dp))
 
-        // 背景压暗：翻转期间盖一层黑幕，退场的语言页被按下去，卡片面才立得住
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val p = progress()
-                    if (p < 1f) {
-                        val a = MORPH_BACKGROUND_DIM * p
-                        if (a > 0.001f) drawRect(Color.Black.copy(alpha = a))
+        Card(modifier = Modifier.fillMaxWidth()) {
+            // 平台锁定档位时不给切换入口（鸿蒙：玻璃能力固定），与设置页一致
+            if (AppMaterialSettings.lockedLevel == null) {
+                fun selectAppMaterial(value: String) {
+                    AppMaterialSettings.apply(value)
+                    state.materialLevel = AppMaterialSettings.level
+                    appPrefs.edit {
+                        putString(AppMaterialSettings.KEY_APP_MATERIAL, state.materialLevel)
+                    }
+                }
+                val appMaterialEntry = DropdownEntry(
+                    items = if (materialLocked) {
+                        // 锁定态只留无材质一项，其余档位点不到
+                        listOf(
+                            DropdownItem(
+                                text = AppMaterialSettings.labelOf(AppMaterialSettings.NONE),
+                                selected = effectiveMaterialLevel == AppMaterialSettings.NONE,
+                                onClick = { selectAppMaterial(AppMaterialSettings.NONE) },
+                            )
+                        )
+                    } else {
+                        // 与设置页同构：玻璃两档收进二级，平衡 / 无材质直接平铺
+                        listOf(
+                            DropdownItem(
+                                text = PreferenceStr.glassTexture(),
+                                summary = listOf(
+                                    AppMaterialSettings.BEST,
+                                    AppMaterialSettings.LIQUID,
+                                ).firstOrNull { it == effectiveMaterialLevel }
+                                    ?.let { AppMaterialSettings.labelOf(it) },
+                                children = listOf(
+                                    AppMaterialSettings.BEST,
+                                    AppMaterialSettings.LIQUID,
+                                ).map { value ->
+                                    DropdownItem(
+                                        text = AppMaterialSettings.labelOf(value),
+                                        selected = effectiveMaterialLevel == value,
+                                        onClick = { selectAppMaterial(value) },
+                                    )
+                                },
+                            ),
+                            DropdownItem(
+                                text = AppMaterialSettings.labelOf(AppMaterialSettings.BALANCED),
+                                selected = effectiveMaterialLevel == AppMaterialSettings.BALANCED,
+                                onClick = { selectAppMaterial(AppMaterialSettings.BALANCED) },
+                            ),
+                            DropdownItem(
+                                text = AppMaterialSettings.labelOf(AppMaterialSettings.NONE),
+                                selected = effectiveMaterialLevel == AppMaterialSettings.NONE,
+                                onClick = { selectAppMaterial(AppMaterialSettings.NONE) },
+                            ),
+                        )
+                    }
+                )
+                OptionDropdownMenu(
+                    title = PreferenceStr.appMaterialEffect(),
+                    // summary 为空时自动显示当前选中档位；锁定态给出原因
+                    summary = if (materialLocked) PreferenceStr.materialLockedSummary() else null,
+                    entry = appMaterialEntry,
+                    collapseOnSelection = true,
+                    renderInRootScaffold = false,
+                    liquidGlassBackdrop = backdrop,
+                    dropdownColors = glassDropdownColors,
+                )
+            }
+            OptionDropdownMenu(
+                title = PreferenceStr.mainUiStyle(),
+                summary = PreferenceStr.mainUiStyleSummary(),
+                entry = DropdownEntry(
+                    items = listOf(
+                        DropdownItem(
+                            text = PreferenceStr.mainUiStyleDefault(),
+                            selected = state.mainUiStyle == "默认",
+                            onClick = { state.selectMainUiStyle("默认") },
+                        ),
+                        DropdownItem(
+                            text = PreferenceStr.mainUiStyleImmersive(),
+                            selected = state.mainUiStyle == "沉浸",
+                            onClick = { state.selectMainUiStyle("沉浸") },
+                        ),
+                    )
+                ),
+                collapseOnSelection = true,
+                renderInRootScaffold = false,
+                liquidGlassBackdrop = backdrop,
+                dropdownColors = glassDropdownColors,
+            )
+            OptionDropdownMenu(
+                title = PreferenceStr.defaultHomepage(),
+                summary = PreferenceStr.defaultHomepageSummary(),
+                entry = DropdownEntry(
+                    items = listOf(
+                        DropdownItem(
+                            text = CommonStr.today(),
+                            selected = state.defaultHomepage == HOMEPAGE_TODAY,
+                            onClick = { state.selectDefaultHomepage(HOMEPAGE_TODAY) },
+                        ),
+                        DropdownItem(
+                            text = PreferenceStr.schedule(),
+                            selected = state.defaultHomepage == HOMEPAGE_SCHEDULE,
+                            onClick = { state.selectDefaultHomepage(HOMEPAGE_SCHEDULE) },
+                        ),
+                    )
+                ),
+                collapseOnSelection = true,
+                renderInRootScaffold = false,
+                liquidGlassBackdrop = backdrop,
+                dropdownColors = glassDropdownColors,
+            )
+            SwitchPreference(
+                title = PreferenceStr.predictiveBack(),
+                summary = PreferenceStr.predictiveBackSummary(),
+                checked = state.predictiveBackOn,
+                onCheckedChange = {
+                    state.predictiveBackOn = it
+                    PredictiveBackSettings.enabled = it
+                    appPrefs.edit {
+                        putBoolean(PredictiveBackSettings.KEY_PREDICTIVE_BACK_ANIMATION, it)
                     }
                 },
-        )
-
-        // 背面：下一页整页原样画在这里（不另拼一份壳），落定后它就是这一页本身
-        Box(
-            modifier = Modifier
-                .requiredSize(screenWidthDp, screenHeightDp)
-                .graphicsLayer {
-                    val p = progress()
-                    frame.update(
-                        p, cardLeft, cardTop, cardWidth, cardHeight, screenWidth, screenHeight,
-                    )
-                    cameraDistance = screenWidth * OobeFlipCameraWidthRatio
-                    // 轴心跟着可见窗口走，翻转始终绕卡片自身中心
-                    transformOrigin = TransformOrigin(
-                        frame.visibleWidth / 2f / screenWidth,
-                        frame.visibleHeight / 2f / screenHeight,
-                    )
-                    scaleX = frame.scale
-                    scaleY = frame.scale
-                    translationX = frame.centerX - frame.visibleWidth / 2f
-                    translationY = frame.centerY - frame.visibleHeight / 2f
-                    // 左边往后压、右边翘起来 = 负向角；背面接着翻回来
-                    rotationY = -OobeFlipDegrees * (1f + p)
-                    alpha = if (p > 0.5f) 1f else 0f
-                }
-                .arcBend(
-                    shape = ArcBendShape.RightShrink,
-                    amplitude = { maxCurvePx * oobeFlipCurve(progress()) },
-                    visible = { progress() > 0.5f },
-                )
-                .clip(revealShape),
-        ) { page() }
-
-        // 正面：被点的那张语言卡。落定后仍留在页面上方并被拉到整屏大小，
-        // 靠 alpha = 0 退出命中测试；否则它会把下面整页的点击全吃掉
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(cardLeft.roundToInt(), cardTop.roundToInt()) }
-                .size(
-                    with(densityScope) { cardWidth.toDp() },
-                    with(densityScope) { cardHeight.toDp() },
-                )
-                .graphicsLayer {
-                    val p = progress()
-                    frame.update(
-                        p, cardLeft, cardTop, cardWidth, cardHeight, screenWidth, screenHeight,
-                    )
-                    cameraDistance = screenWidth * OobeFlipCameraWidthRatio
-                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    // 左边往后压、右边翘起来
-                    rotationY = -OobeFlipDegrees * p
-                    // 与背面同一条尺寸曲线，p = 0.5 交接时两面重合
-                    scaleX = frame.width / cardWidth
-                    scaleY = frame.height / cardHeight
-                    translationX = frame.dip
-                    alpha = if (p <= 0.5f) 1f else 0f
-                }
-                // 第一段独立曲线：左内凹、右鼓起，动画里随 oobeFlipCurve 逐渐展开。
-                // 不再按卡片高度限幅，也不再与背面共用曲线。
-                .arcBend(
-                    shape = ArcBendShape.InwardOutward,
-                    amplitude = { OobeFlipFrontBend * oobeFlipCurve(progress()) },
-                    visible = { progress() <= 0.5f },
-                )
-                .clip(cardCornerShape),
-        ) {
-            Box(Modifier.fillMaxSize().background(Color.White)) {
-                OobeRow(
-                    label = if (language == LanguagePref.ZH) {
-                        OnboardingStr.chinese()
-                    } else {
-                        OnboardingStr.english()
-                    },
-                )
-            }
+            )
         }
     }
 }
 
-/**
- * 兜底降级（Android < 33 或 shader 编译失败）：不做 3D 翻转和弯曲，
- * 只做引导页常见的「模糊淡入」切换
- */
-@Composable
-private fun OobeBlurCrossfade(
-    progress: () -> Float,
-    content: @Composable () -> Unit,
-) {
-    val density = LocalDensity.current
-    val maxBlurPx = remember(density) { with(density) { OobeFallbackBlurDp.dp.toPx() } }
-    val blurSupported = remember { isRenderEffectSupported() }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind {
-                val p = progress()
-                // 压暗比翻转档轻一档；落定帧不画，避免露出黑色直角
-                if (p < 1f) {
-                    val a = MORPH_BACKGROUND_DIM * 0.5f * p
-                    if (a > 0.001f) drawRect(Color.Black.copy(alpha = a))
-                }
-            }
-            .graphicsLayer {
-                val p = progress().coerceIn(0f, 1f)
-                alpha = p
-                val scale = 1f - OobeFallbackShrink * (1f - p)
-                scaleX = scale
-                scaleY = scale
-                val radius = maxBlurPx * (1f - p)
-                renderEffect = if (blurSupported && radius > 0.01f) {
-                    BlurEffect(null, radius, radius, TileMode.Clamp)
-                } else {
-                    null
-                }
-            },
-    ) {
-        content()
-    }
-}
-
-/**
- * 正面卡的圆角裁切。
- *
- * 圆角会被外层的 scaleX/scaleY 一起拉长：翻到中段卡片已拉长数倍，20dp 圆角会变成
- * 上百 dp，看起来像被啃掉一块。这里按两个轴各自反向补偿。
- */
-private class OobeFlipCardShape(
-    private val progress: () -> Float,
-    private val cardWidth: Float,
-    private val cardHeight: Float,
-    private val screenWidth: Float,
-    private val screenHeight: Float,
-    private val cornerPx: Float,
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val p = progress()
-        val scaleX = oobeFlipWidth(p, cardWidth, screenWidth) / cardWidth.coerceAtLeast(1f)
-        val scaleY = oobeFlipHeight(p, cardHeight, screenHeight) / cardHeight.coerceAtLeast(1f)
-        return Outline.Rounded(
-            RoundRect(
-                Rect(Offset.Zero, size),
-                CornerRadius(
-                    (cornerPx / scaleX).coerceIn(0f, size.width / 2f),
-                    (cornerPx / scaleY).coerceIn(0f, size.height / 2f),
-                ),
-            )
-        )
-    }
-}
-
-/**
- * 翻转落点页的可见窗口：宽度从卡片长到整屏，圆角同步收到屏幕圆角。
- *
- * 页面按整屏排版、由外层图层整体缩放，裁切发生在缩放之前，所以宽高与圆角都要先除以缩放。
- */
-private class OobeFlipRevealShape(
-    private val progress: () -> Float,
-    private val cardWidth: Float,
-    private val cardHeight: Float,
-    private val screenWidth: Float,
-    private val screenHeight: Float,
-    private val screenCorners: ScreenCornerRadiiPx,
-    private val cornerPx: Float,
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val p = progress()
-        // 与图层缩放同一条公式
-        val scale = (oobeFlipWidth(p, cardWidth, screenWidth) / screenWidth.coerceAtLeast(1f))
-            .coerceAtLeast(0.0001f)
-        val width = oobeFlipWidth(p, cardWidth, screenWidth) / scale
-        val height = oobeFlipHeight(p, cardHeight, screenHeight) / scale
-        // 收尾是屏幕圆角；读不到屏幕圆角时以卡片圆角兜底
-        val corners = screenCorners
-            .coerceAtLeast(cornerPx)
-            .interpolateFrom(cornerPx, oobeFlipGrow(p))
-            .scaled(1f / scale)
-        return Outline.Rounded(
-            RoundRect(
-                left = 0f,
-                top = 0f,
-                right = width,
-                bottom = height,
-                topLeftCornerRadius = CornerRadius(corners.topLeft, corners.topLeft),
-                topRightCornerRadius = CornerRadius(corners.topRight, corners.topRight),
-                bottomRightCornerRadius = CornerRadius(corners.bottomRight, corners.bottomRight),
-                bottomLeftCornerRadius = CornerRadius(corners.bottomLeft, corners.bottomLeft),
-            )
-        )
-    }
-}
-
-/** 顶栏：44dp 返回热区，其余留空（引导没有可跳过的页面）。 */
+/** 顶栏：与设置语言页同一颗液态玻璃返回键，56dp 高、左侧 16dp。 */
 @Composable
 private fun OobeActionBar(
     showBack: Boolean,
+    backdrop: GlassBackdrop,
     onBack: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .padding(horizontal = oobeHorizontalPadding(12.dp)),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 44dp 热区裁成圆形，按压反馈也是圆的
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(enabled = showBack, onClick = onBack),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (showBack) {
-                Icon(
-                    imageVector = NexioIcons.ChevronBackward,
-                    contentDescription = OnboardingStr.back(),
-                    tint = TitleColor,
-                    modifier = Modifier.size(24.dp),
-                )
+        if (showBack) {
+            // 引导阶段固定浅色，跟语言页返回键保持一致
+            CompositionLocalProvider(LocalForcedDarkTheme provides false) {
+                AppNexioTheme(colors = rememberAppThemeColors(isDark = false, monetEnabled = false)) {
+                    IconButton(
+                        onClick = onBack,
+                        backdrop = backdrop,
+                        icon = NexioIcons.ChevronBackward,
+                        contentDescription = OnboardingStr.back(),
+                        iconSize = 24.dp,
+                        iconOffset = DpOffset(x = (-2).dp, y = 0.dp),
+                        iconTint = Color(0xE6000000),
+                        performHapticFeedback = false,
+                    )
+                }
             }
         }
     }
 }
 
-/** 底部按钮：复用应用的玻璃文字按钮，左右 18dp、距底 38dp。 */
+/** 底部按钮：复用应用的玻璃文字按钮，左右 28dp（与设置语言页一致）、距底 38dp。 */
 @Composable
 private fun OobePrimaryButton(
     text: String,
     backdrop: GlassBackdrop,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    primary: Boolean = true,
+    fillColor: Color? = null,
+    textColor: Color? = null,
     onClick: () -> Unit,
 ) {
     TextButton(
         text = text,
         enabled = enabled,
         backdrop = backdrop,
+        primary = primary,
+        fillColor = fillColor,
+        textColor = textColor,
         minHeight = 50.dp,
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = oobeHorizontalPadding(18.dp))
+            .padding(horizontal = oobeHorizontalPadding(28.dp))
             .padding(bottom = 38.dp),
     )
 }
 
-/** 普通页骨架：48dp 留白 → 70dp 插图 → 标题块 → 内容区。 */
+/** 普通页骨架：62dp 留白 → 70dp 插图 → 标题块 → 内容区。 */
 @Composable
-private fun StandardPage(step: OobeStep, content: @Composable () -> Unit) {
+private fun StandardPage(
+    step: OobeStep,
+    playLottie: Boolean,
+    content: @Composable () -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(48.dp))
+        // 与设置语言页对齐的起点留白；此 Column 在 safeDrawing 内，状态栏与顶栏高度已扣除，故为 62dp。
+        Spacer(Modifier.height(62.dp))
         // 固定占位：Lottie 异步解析，解析完前什么都不画；让它自己撑开会让整页跳一下
         Box(Modifier.size(70.dp)) {
             if (step.asset.isNotEmpty()) {
-                HyperLottie(asset = step.asset, modifier = Modifier.fillMaxSize())
+                // 页面露脸前不开播：形变浮层组合更早，从首帧播会在展开结束时停在末帧（常为空）。
+                HyperLottie(
+                    asset = step.asset,
+                    modifier = Modifier.fillMaxSize(),
+                    active = playLottie,
+                )
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -1308,8 +1101,8 @@ private fun StandardPage(step: OobeStep, content: @Composable () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 72.dp)
-                .padding(horizontal = oobeHorizontalPadding(12.dp)),
+                .heightIn(min = 96.dp)
+                .padding(horizontal = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (step.kind == OobeKind.Language) {
@@ -1320,8 +1113,9 @@ private fun StandardPage(step: OobeStep, content: @Composable () -> Unit) {
                     fontSize = 32.sp,
                     lineHeight = 42.sp,
                     fontWeight = FontWeight.Medium,
+                    fontFamily = FontFamily.SansSerif,
                     textAlign = TextAlign.Center,
-                    color = TitleColor,
+                    color = Color(0xE6000000),
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -1333,13 +1127,13 @@ private fun StandardPage(step: OobeStep, content: @Composable () -> Unit) {
                     color = SummaryColor,
                 )
             }
-            Spacer(Modifier.height(9.dp))
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = oobeHorizontalPadding(16.dp)),
+                // 各页卡片左右 28dp 起，宽屏按 OOBE 同一口径渐进加大
+                .padding(horizontal = oobeHorizontalPadding(28.dp)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(20.dp))
@@ -1446,6 +1240,9 @@ private fun LanguageCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         LanguageCardItem(LanguagePref.ZH, OnboardingStr.chinese, hidden, onSelect, onBounds)
+        LanguageCardItem(LanguagePref.ZH_TW, OnboardingStr.chineseTraditionalTw, hidden, onSelect, onBounds)
+        LanguageCardItem(LanguagePref.ZH_HK, OnboardingStr.chineseTraditionalHk, hidden, onSelect, onBounds)
+        LanguageCardItem(LanguagePref.JA, OnboardingStr.japanese, hidden, onSelect, onBounds)
         LanguageCardItem(LanguagePref.EN, OnboardingStr.english, hidden, onSelect, onBounds)
     }
 }
@@ -1548,9 +1345,16 @@ private object LottieJson {
     }
 }
 
-/** 原样播放 APK 里的 Lottie 素材，只播一次并停在末帧。 */
+/**
+ * 原样播放 APK 里的 Lottie 素材，只播一次并停在末帧。
+ * @param active 页面露脸前保持 false，避免组合时即播完、露出时只剩静止末帧；翻回 true 会重播。
+ */
 @Composable
-private fun HyperLottie(asset: String, modifier: Modifier = Modifier) {
+internal fun HyperLottie(
+    asset: String,
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+) {
     val json by produceState<String?>(initialValue = null, asset) {
         value = runCatching { LottieJson.load(asset) }.getOrNull()
     }
@@ -1559,6 +1363,9 @@ private fun HyperLottie(asset: String, modifier: Modifier = Modifier) {
     val composition by rememberLottieComposition(LottieCompositionSpec.JsonString(text))
     val painter = rememberLottiePainter(
         composition = composition,
+        isPlaying = active,
+        // 返回再进来要重播，不能接着上次停下的末帧
+        restartOnPlay = true,
         iterations = 1,
         useCompositionFrameRate = true,
         // 动画里的图层会画到合成边界之外，默认会被裁掉

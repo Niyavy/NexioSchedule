@@ -10,21 +10,18 @@ import com.haooz.chedule.data.holiday.TeachingWeekReorganizationRule
 import com.haooz.chedule.data.model.Course
 import com.haooz.chedule.data.model.CourseTimeResolver
 import com.haooz.chedule.data.model.TeachingWeekReorganization
+import com.haooz.chedule.data.util.parseHmMinutes
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 
-/**
- * 某日课表解析（节假日 / 调休映射 / 末日或假期前节次排除）—— 平台中立的纯计算。
- *
- * ⚠ 提醒排课算法，行为一位都不能改：算错会让用户上课收不到通知，且极难复现。
- */
+/** 某日课表解析（节假日/调休/节次排除）的纯计算；行为会影响提醒排课，改动需谨慎。 */
 object DayScheduleResolver {
 
     /**
      * 某日课表解析结果。
      *
      * 小组件 / ContentProvider / 今日页 / 次日提醒共用。
-     * 节假日默认空课，末日例外只返回命中课程；调休按 `followWeekday` / `followWeek` 映射。
+     * 节假日默认空课，末日例外只返回命中课程；调休按 `followDate` 映射。
      */
     data class DayScheduleResolution(
         val courses: List<Course>,
@@ -46,18 +43,10 @@ object DayScheduleResolver {
 
     /**
      * 与主课表「当前周」对齐的目标日周次。学期起始日带手动周调整，而存下的 current_week
-     * 在应用跨周未打开时不会推进；调休 `followWeek` 仍由调用方优先覆盖。
+     * 在应用跨周未打开时不会推进；调休映射由调用方优先覆盖。
      */
     fun alignedStoredWeekForDate(repository: CourseRepository, date: LocalDate): Int =
         repository.getLiveTeachingWeek(date)
-
-    internal fun liveTeachingWeek(
-        semesterStartDate: LocalDate,
-        date: LocalDate,
-        rules: List<TeachingWeekReorganizationRule>,
-    ): Int = TeachingWeekReorganization.mapDate(semesterStartDate, date, rules)
-        .week.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
-        .toInt()
 
     /** 智能周末：某周里真正有课的周六 / 周日（6=周六，7=周日）。 */
     fun effectiveWeekendDays(
@@ -186,12 +175,6 @@ object DayScheduleResolver {
         CourseTimeResolver.getStartTime(course, repository)
 
     /** 解析失败返回 `Int.MAX_VALUE` 而非 0 —— 否则没时间的课会被排到最前面。 */
-    private fun String?.toMinutes(): Int {
-        if (this.isNullOrBlank()) return Int.MAX_VALUE
-        val parts = this.split(":")
-        if (parts.size != 2) return Int.MAX_VALUE
-        val h = parts[0].toIntOrNull() ?: return Int.MAX_VALUE
-        val m = parts[1].toIntOrNull() ?: return Int.MAX_VALUE
-        return h * 60 + m
-    }
+    private fun String?.toMinutes(): Int =
+        this?.let(::parseHmMinutes) ?: Int.MAX_VALUE
 }

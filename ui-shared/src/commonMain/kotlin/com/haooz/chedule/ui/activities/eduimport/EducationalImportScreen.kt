@@ -115,10 +115,7 @@ fun EducationalImportScreen(
     dataVersion: Int,
     onForceUpdate: () -> Unit,
     onFinish: () -> Unit,
-    /**
-     * 选完学校/适配器后打开网页导入页（独立路由）。
-     * ⚠ 由路由层注入而非页内读 `LocalAppRouter`：iOS 原生文档页容器不 provide 它，默认值会抛 error。
-     */
+    /** 选完学校/适配器后打开网页导入页（独立路由），由路由层注入：iOS 文档页容器不 provide `LocalAppRouter`。 */
     onOpenWebImport: () -> Unit,
     /** 打开 AI 教务导入（模型现场写适配脚本）。同样由路由层注入。 */
     onOpenAiImport: () -> Unit = {},
@@ -180,16 +177,16 @@ fun EducationalImportScreen(
         // iOS 上 statusBars 含原生导航栏，模糊带按纯状态栏算，否则多出一条导航栏高度
         val blurHeight = 80.dp +
             (statusBarHeight - nativeBarInset).coerceAtLeast(0.dp) + 120.dp
-        // ⚠ 不再加 nativeBarInset：consumeWindowInsets 已把原生导航栏那截扣掉，再加会多出 54
+        // 不再加 nativeBarInset：consumeWindowInsets 已扣掉原生导航栏那截
         val contentTopInset = paddingValues.calculateTopPadding()
 
         var searchBackdropAlpha by remember { mutableFloatStateOf(0f) }
         var searchShadowAlpha by remember { mutableFloatStateOf(0f) }
 
-        // 本页两层采样源（backdrop / liquidGlassBackdrop）录的是同一棵子树，
-        // 变化因素一致，共用一份指纹与谓词。
+        // 本页两层采样源变化因素一致，共用一份指纹与谓词。
         // 指纹：结构/内容变更（搜索词、tab、数据版本、更新中、主题底色）。
-        // 谓词：顶栏折叠 offset 与搜索框淡入淡出在 draw 阶段读，不进组合；
+        // 谓词：顶栏折叠位移、列表滚动位移（edge.scrolledPx）与搜索框淡入淡出在 draw 阶段读，
+        // 不进组合；折叠后继续滚动只改 scrolledPx，漏掉它玻璃会停在上一次录制的内容上。
         // 帧差检测，只有真在动的那几帧才重录。
         val eduRecordKey = remember(
             searchQuery, searchExpanded, selectedTab, dataVersion, isUpdating, backgroundColor
@@ -199,17 +196,21 @@ fun EducationalImportScreen(
             )
         }
         val eduMustRecord = remember(scrollBehavior) {
-            var lastOffset = Float.NaN
+            var lastHeightOffset = Float.NaN
+            var lastContentOffset = Float.NaN
             var lastSearchAlpha = Float.NaN
             var lastShadowAlpha = Float.NaN
             {
-                val offset = scrollBehavior.state.heightOffset
+                val heightOffset = scrollBehavior.state.heightOffset
+                val contentOffset = scrollBehavior.edge.scrolledPx
                 val searchAlpha = searchBackdropAlpha
                 val shadowAlpha = searchShadowAlpha
-                val moving = offset != lastOffset ||
+                val moving = heightOffset != lastHeightOffset ||
+                    contentOffset != lastContentOffset ||
                     searchAlpha != lastSearchAlpha ||
                     shadowAlpha != lastShadowAlpha
-                lastOffset = offset
+                lastHeightOffset = heightOffset
+                lastContentOffset = contentOffset
                 lastSearchAlpha = searchAlpha
                 lastShadowAlpha = shadowAlpha
                 moving
@@ -730,7 +731,7 @@ private data class ComboTimeSlotImportModel(
 )
 
 /**
- * 教务脚本索引的后台更新器。⚠ 逻辑与迁移前逐字保留，勿改。
+ * 教务脚本索引的后台更新器。
  * - [startUpdateIfNeeded]：进入页面时调用，距上次成功更新 ≥7 天才动
  * - [forceUpdate]：顶栏「更新」按钮，结果 Toast 给用户
  */
@@ -802,7 +803,7 @@ object EduImportUpdater {
                     -1 -> ImportStr.updateFailedNoNetwork()
                     else -> ImportStr.updateFailed()
                 }
-                // Toast 必须回主线程（Main 是 kotlinx-coroutines 的跨平台 dispatcher）。⚠ 与迁移前逐字一致，勿改。
+                // Toast 回主线程，Main 是 kotlinx-coroutines 的跨平台 dispatcher
                 withContext(Dispatchers.Main) { showToast(msg) }
                 if (result >= 0) {
                     val prefs = AppStorage.store(PREFS_NAME)

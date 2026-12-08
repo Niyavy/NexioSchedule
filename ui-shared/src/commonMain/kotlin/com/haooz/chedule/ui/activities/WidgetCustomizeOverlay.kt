@@ -1,31 +1,14 @@
 /** 桌面小部件自定义浮层 - 小部件从原位连贯移到屏幕中心，其余区域压成深灰 */
 package com.haooz.chedule.ui.activities
 
-import com.haooz.nexioui.interaction.InteractiveHighlight
-import com.haooz.softglass.GlassEnvironment
-import com.haooz.softglass.glass.BrightTone
-import com.haooz.softglass.glass.CustomizeFill
-import com.haooz.softglass.glass.SOFT_GLASS_LIVE_SHADER
-import com.haooz.softglass.glass.applySoftGlass
-import com.haooz.chedule.ui.glass.ScheduleSoftGlassStyle
-import com.haooz.softglass.backdrop.GlassBackdrop
-import com.haooz.softglass.backdrop.GlassEffectScope
-import com.haooz.softglass.backdrop.drawBackdrop
-import com.haooz.softglass.backdrop.effects.blur
-import com.haooz.softglass.backdrop.effects.runtimeShaderEffect
-import com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop
-import com.haooz.softglass.backdrop.backdrops.layerBackdrop
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -80,28 +65,41 @@ import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.SchedStr
 import com.haooz.chedule.ui.components.sheetContentBottomInset
 import com.haooz.chedule.ui.components.text.material.Text
-import com.haooz.nexioui.motion.CustomizePageEasing
+import com.haooz.chedule.ui.glass.ScheduleSoftGlassStyle
 import com.haooz.chedule.ui.screens.SheetCard
 import com.haooz.chedule.ui.screens.SheetCloseButton
 import com.haooz.chedule.ui.screens.SliderItem
 import com.haooz.chedule.ui.utils.AppMaterialSettings
 import com.haooz.chedule.ui.utils.isAppDarkTheme
-import com.haooz.softglass.shape.ContinuousCapsule
-import kotlin.math.roundToInt
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheet
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheetTablet
 import com.haooz.nexioui.icon.NexioIcons
 import com.haooz.nexioui.icon.extended.Close
 import com.haooz.nexioui.icon.extended.GridView
 import com.haooz.nexioui.icon.extended.Image
-import com.haooz.nexioui.overscroll.overScrollVertical
-import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
-import com.haooz.nexioui.window.isTabletWidth
-
-import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.interaction.InteractiveHighlight
+import com.haooz.nexioui.motion.CustomizePageEasing
 import com.haooz.nexioui.navigationback.NavigationBackHandlerFor
+import com.haooz.nexioui.scrolledge.scrollEdge
+import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.softglass.GlassEnvironment
+import com.haooz.softglass.backdrop.GlassBackdrop
+import com.haooz.softglass.backdrop.GlassEffectScope
+import com.haooz.softglass.backdrop.backdrops.layerBackdrop
+import com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop
+import com.haooz.softglass.backdrop.drawBackdrop
+import com.haooz.softglass.backdrop.effects.blur
+import com.haooz.softglass.backdrop.effects.runtimeShaderEffect
+import com.haooz.softglass.glass.BrightTone
+import com.haooz.softglass.glass.CustomizeFill
+import com.haooz.softglass.glass.SOFT_GLASS_LIVE_SHADER
+import com.haooz.softglass.glass.applySoftGlass
+import com.haooz.softglass.shape.ContinuousCapsule
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 进入自定义浮层需要的现场信息。
@@ -362,6 +360,30 @@ fun WidgetCustomizeOverlay(
     val primaryColor = NexioTheme.colorScheme.primary
     // 顶栏胶囊采它下面的 scrim + 预览；录制层必须在胶囊之外，避免采到自己
     val glassBackdrop = rememberLayerBackdrop()
+    // 位图、主题、外观参数的改动不经过绘制期动画，靠指纹补录那一帧
+    val overlayRecordKey = remember(request.page, wallpaper, themeMode, appearance) {
+        listOf(request.page, wallpaper, themeMode, appearance)
+    }
+    // 入场/退场、面板升降与取景手势都在 draw 阶段推进，不进组合，
+    // 只能在 draw 阶段按上一帧的取值判断变化；落到最后一帧也一定补录，停住后不再重录
+    val overlayMustRecord: () -> Boolean = remember(move, scrim, sheetShift) {
+        var lastMove = Float.NaN
+        var lastScrim = Float.NaN
+        var lastShift = Float.NaN
+        var lastCrop = wallpaperCrop
+        {
+            val m = move.value
+            val s = scrim.value
+            val sh = sheetShift.value
+            val crop = wallpaperCrop
+            val changed = m != lastMove || s != lastScrim || sh != lastShift || crop != lastCrop
+            lastMove = m
+            lastScrim = s
+            lastShift = sh
+            lastCrop = crop
+            changed
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -378,7 +400,13 @@ fun WidgetCustomizeOverlay(
         val targetLeft = (screenW - sourceW) / 2f
         val targetTop = (screenH - sourceH) / 2f
 
-        Box(modifier = Modifier.fillMaxSize().layerBackdrop(glassBackdrop)) {
+        Box(
+            modifier = Modifier.fillMaxSize().layerBackdrop(
+                glassBackdrop,
+                recordKey = overlayRecordKey,
+                mustRecord = overlayMustRecord,
+            )
+        ) {
         // 压屏：draw 阶段读 alpha，避免每帧重组整层
         Box(
             modifier = Modifier
@@ -551,6 +579,7 @@ fun WidgetCustomizeOverlay(
 
         WidgetCustomizeSheet(
             visible = showSheet,
+            liquidGlassBackdrop = glassBackdrop,
             themeMode = themeMode,
             onThemeModeChange = {
                 themeMode = it
@@ -595,7 +624,7 @@ private fun WidgetChromeCapsule(
             if (glassEffectsOn) {
                 blur(glassBlur.dp.toPx())
                 runtimeShaderEffect(
-                    key = "WidgetChromeCapsule_" + text,
+                    key = "WidgetChromeCapsule_$text",
                     shaderString = SOFT_GLASS_LIVE_SHADER,
                     uniformShaderName = "content",
                 ) {
@@ -691,15 +720,17 @@ private fun WidgetCustomizeSheet(
     hasWallpaper: Boolean,
     onHeightChange: (Float) -> Unit,
     onDismiss: () -> Unit,
+    liquidGlassBackdrop: GlassBackdrop? = null,
 ) {
     val isTablet = isTabletWidth()
+    val contentScroll = rememberScrollState()
     val content: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .overScrollVertical()
+                .scrollEdge(contentScroll)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(contentScroll)
                 .sheetContentBottomInset(isTablet)
                 .onSizeChanged { onHeightChange(it.height.toFloat()) },
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -793,6 +824,13 @@ private fun WidgetCustomizeSheet(
             }
         }
     }
+    // 主题档位、字号/模糊与壁纸有无决定面板像素
+    val contentRecordKey = remember(themeMode, appearance, hasWallpaper) {
+        listOf(themeMode, appearance, hasWallpaper)
+    }
+    val contentMustRecord: () -> Boolean = remember(contentScroll) {
+        { contentScroll.isScrollInProgress }
+    }
     if (isTablet) {
         BlurBottomSheetTablet(
             show = visible,
@@ -807,8 +845,11 @@ private fun WidgetCustomizeSheet(
         BlurBottomSheet(
             show = visible,
             title = SchedStr.customize(),
+            liquidGlassBackdrop = liquidGlassBackdrop,
             onDismissRequest = onDismiss,
             startAction = { SheetCloseButton(onClick = onDismiss) },
+            contentRecordKey = contentRecordKey,
+            contentMustRecord = contentMustRecord,
             content = content,
         )
     }

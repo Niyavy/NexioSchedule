@@ -1,5 +1,7 @@
 package com.haooz.chedule.weather
 
+import com.haooz.chedule.i18n.AppLanguage
+import com.haooz.chedule.i18n.LanguagePref
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -8,10 +10,8 @@ import kotlin.test.assertTrue
 /**
  * 天气数据层的纯逻辑回归测试。
  *
- * 两条断言是**真实踩过的坑**，别删：
- * - `chinaWeatherText("0")`：`trimStart('0')` 会把「晴」吃成空串，晴天全页空白且不报错；
- * - `parseIsoEpochSec("...T06:46")`：Open-Meteo 的日出没有秒和时区，`substring(19)` 直接抛，
- *   表现为「三源里永远少一路」，日志里只有一行 StringIndexOutOfBounds。
+ * 两条异常输入回归：`chinaWeatherText("0")` 不能被 `trimStart('0')` 吃成空串；
+ * `parseIsoEpochSec` 要能吃下 Open-Meteo 无秒无时区的日出时间。
  */
 class WeatherFusionTest {
 
@@ -64,6 +64,7 @@ class WeatherFusionTest {
 
     @Test
     fun aqiLevelsFollowChineseBreakpoints() {
+        AppLanguage.init(LanguagePref.ZH)
         assertEquals("优", aqiLevel(30))
         assertEquals("良", aqiLevel(100))
         assertEquals("轻度污染", aqiLevel(120))
@@ -73,6 +74,7 @@ class WeatherFusionTest {
 
     @Test
     fun windHelpersDegradeQuietly() {
+        AppLanguage.init(LanguagePref.ZH)
         assertEquals("北风", windDirFromDeg(0.0))
         assertEquals("东风", windDirFromDeg(90.0))
         assertEquals("南风", windDirFromDeg(180.0))

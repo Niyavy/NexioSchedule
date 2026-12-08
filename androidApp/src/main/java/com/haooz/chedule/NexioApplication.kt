@@ -1,6 +1,7 @@
 package com.haooz.chedule
 
 import android.app.Application
+import androidx.compose.ui.graphics.asAndroidBitmap
 import com.haooz.chedule.data.appearance.AppearanceStore
 import com.haooz.chedule.data.holiday.HolidayManager
 import com.haooz.chedule.data.platform.AppFiles
@@ -11,11 +12,11 @@ import com.haooz.chedule.data.platform.ScheduleEffects
 import com.haooz.chedule.data.platform.initDeviceIdentity
 import com.haooz.chedule.data.platform.initToast
 import com.haooz.chedule.data.repo.CourseRepository
+import com.haooz.chedule.data.storage.AndroidSqlStorage
 import com.haooz.chedule.data.storage.AppStorage
 import com.haooz.chedule.data.storage.CourseStorage
-import com.haooz.chedule.data.storage.LegacyStorageMigration
-import com.haooz.chedule.data.storage.SqliteStorage
 import com.haooz.chedule.platform.AndroidScheduleEffects
+import com.haooz.chedule.shizuku.ShizukuManager
 import com.haooz.chedule.ui.utils.PredictiveBackSettings
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -23,8 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * 存储与平台能力接线。运行时只有 `nexio.db` 一份数据：SharedPreferences 只在
- * [com.haooz.chedule.data.storage.LegacyStorageMigration] 里作为迁移源出现一次，迁完即删。
+ * 存储与平台能力接线。运行时只有 `nexio.db` 一份数据（键值表 + 课程行表同库同事务）。
  */
 class NexioApplication : Application() {
 
@@ -34,13 +34,12 @@ class NexioApplication : Application() {
         initDeviceIdentity(this)
         // 必须最先初始化。工厂按名转发命名空间，不在此汇总键名。
         // 没有第二套存储：库不可用时直接抛，不静默降级。
-        AppStorage.init { name ->
-            SqliteStorage.store(context = this, namespace = name)
-        }
+        AndroidSqlStorage.init(this)
+        AppStorage.init { name -> AndroidSqlStorage.store(name) }
         // 课程行表接线。取不到就抛，不再退回 JSON。
-        CourseStorage.install { SqliteStorage.courseRows(this) }
-        // 旧数据全部搬进 nexio.db，然后删光旧存储。同步做完：这里返回时 shared_prefs 已不存在。
-        com.haooz.chedule.data.storage.LegacyStorageMigration.run(this)
+        CourseStorage.install { AndroidSqlStorage.courseRows() }
+        // 后台冷启动的闹钟 / 开机广播不经过 Activity，Shizuku 必须在这里就接上
+        ShizukuManager.init(this)
         // 小部件/通知在首帧前取词依赖它。
         com.haooz.chedule.i18n.AppLanguage.init(com.haooz.chedule.i18n.LanguageStore.load())
         // :core 只认 showToast(...)，Android 在此接线。用 applicationContext 避免 Toast 挂住 Activity 实例；时长语义与迁移前一致。
@@ -64,6 +63,22 @@ class NexioApplication : Application() {
         )
         // 尽早初始化，主界面首帧可读取壁纸与卡片参数。
         com.haooz.chedule.data.ScheduleAppearance.init(this)
+        // 柔光玻璃壁纸金字塔的本地加速：缺 so 或调用失败时库内部自动回退到 Kotlin 实现。
+        com.haooz.softglass.glass.SoftGlassBackdropAccelerator.pyramidBuilder =
+            { pixels, width, height, levelCount, blurRadius ->
+                com.haooz.chedule.data.NativePixels.buildBackdropPyramid(
+                    pixels, width, height, levelCount, blurRadius,
+                )
+            }
+        com.haooz.softglass.glass.SoftGlassBackdropAccelerator.verify = BuildConfig.DEBUG
+        // 壁纸测光同样走 Rust：直接采样位图内存，省掉整图 toPixelMap 拷贝。
+        com.haooz.chedule.data.WallpaperStore.lightnessSampler = { image ->
+            com.haooz.chedule.data.NativePixels.measureLightness(image.asAndroidBitmap())
+        }
+        if (!com.haooz.chedule.data.NativePixels.available) {
+            // release 包缺 so 属于构建事故；这里吵一点，避免静默回退到 Kotlin 白丢性能
+            NexioLog.e("NativePixels", "libnexio_native 未加载，柔光玻璃金字塔回退 Kotlin（性能下降）")
+        }
         // WallpaperStore 走「接口 + 启动注入」，Android 原样委托 ScheduleAppearance（降采样/LruCache/WebP 80 口径不变）。必须在 ScheduleAppearance.init 之后。
         val wallpaperBackend = com.haooz.chedule.data.AndroidWallpaperBackend()
         com.haooz.chedule.data.WallpaperStore.backend = wallpaperBackend
@@ -99,6 +114,9 @@ class NexioApplication : Application() {
         warmUpStorage()
         cleanupTransientFiles()
         initWearableSync()
+        // 云端 MCP（可选扩展）：只在本机加密保存配置，未启用时不会发起任何网络请求
+        com.haooz.chedule.data.mcp.CloudMcpBridge.controller =
+            com.haooz.chedule.mcp.AndroidCloudMcpController(this)
         // 本地 MCP 服务：仅监听 127.0.0.1，供手机上的 AI 助手读取课表
         com.haooz.chedule.data.mcp.McpServiceBridge.supported = true
         com.haooz.chedule.data.mcp.McpServiceBridge.start = {
@@ -110,17 +128,28 @@ class NexioApplication : Application() {
         if (com.haooz.chedule.data.mcp.McpServicePrefs.isEnabled()) {
             com.haooz.chedule.mcp.McpForegroundService.start(this)
         }
+        installAgendaCalendarBridge()
         enableWebViewRemoteDebugging()
-        // 调休映射迁移：旧版存「周次+星期」相对课表会错位，换算成绝对日期后按当前课表实时折算。后台线程执行避免拖慢冷启动。
-        Thread {
-            // 日期解析在此注入（:core 不能反向依赖 :app 的 CourseRepository）。仓储构造失败则整段跳过，与原实现一致。
-            runCatching {
-                val repository = CourseRepository()
-                HolidayManager.migrateLegacyFollowDates { week, weekday ->
-                    runCatching { repository.dateForTeachingWeekDay(week, weekday) }.getOrNull()
-                }
-            }
-        }.start()
+    }
+
+    /**
+     * 日程 ↔ 系统日历的装配。
+     *
+     * 读写与权限检查在这里（只需要 Context）；**权限请求留在 MainActivity** ——
+     * 那一步要 Activity 级的 ActivityResultLauncher，Application 拿不到。
+     */
+    private fun installAgendaCalendarBridge() {
+        val app = this
+        com.haooz.chedule.data.platform.AgendaCalendarBridge.supported = true
+        com.haooz.chedule.data.platform.AgendaCalendarBridge.hasPermission = {
+            com.haooz.chedule.calendar.AgendaCalendarSync.hasPermission(app)
+        }
+        com.haooz.chedule.data.platform.AgendaCalendarBridge.upsertEvent = { item ->
+            com.haooz.chedule.calendar.AgendaCalendarSync.upsert(app, item)
+        }
+        com.haooz.chedule.data.platform.AgendaCalendarBridge.deleteEvent = { id ->
+            com.haooz.chedule.calendar.AgendaCalendarSync.delete(app, id)
+        }
     }
 
     /** 仅 debuggable 包开启 WebView 远程调试（chrome://inspect），排查资源加载问题时可直接看到每个请求状态码/MIME。 */
@@ -144,14 +173,14 @@ class NexioApplication : Application() {
     }
 
     /**
-     * 存储启动预热（迁移已在 [onCreate] 同步做完）：把热路径命名空间放进 [AppStorage] 缓存，
-     * 免得 Receiver / 小部件第一次取用时在各自线程上走加锁与 meta 查询。全部在 IO 线程。
+     * 存储启动预热：把热路径命名空间放进 [AppStorage] 缓存，
+     * 免得 Receiver / 小部件第一次取用时在各自线程上走加锁与整份加载。全部在 IO 线程。
      */
     private fun warmUpStorage() {
         CoroutineScope(Dispatchers.IO).launch {
             HOT_NAMESPACES.forEach { name -> runCatching { AppStorage.store(name) } }
 
-            // 课程读取预热（行表已在迁移里建好，这里只是把首屏要用的数据读进缓存）
+            // 课程读取预热：把首屏要用的数据先读进缓存
             runCatching {
                 val repository = CourseRepository()
                 repository.getScheduleNames().forEach { schedule ->
@@ -159,8 +188,7 @@ class NexioApplication : Application() {
                 }
             }.onFailure { NexioLog.w(TAG, "课程预热失败（首屏会再读一次）", it) }
 
-            // 课表设置：首帧要用的周次 / 开学日 / 重组规则才会第一次碰行表（settingsOf + 同步标记），
-            // 在这里读掉，主线程首次组合就只剩查缓存。
+            // 课表设置：首帧要用的周次 / 开学日 / 重组规则在这里读掉，主线程首次组合只剩查缓存。
             runCatching {
                 val repository = CourseRepository()
                 repository.getTeachingWeekReorganizations()
@@ -183,8 +211,8 @@ class NexioApplication : Application() {
 
         /**
          * 启动路径会命中的命名空间。后几项由 Receiver / Service 首次访问，
-         * 在迁移里已经完成导入，这里只是把实例提前放进 [AppStorage] 缓存。
-         * 新增偏好文件时**不必**加到这里（迁移是全量扫描），只影响「第一次读要不要加个锁」。
+         * 在这里把实例提前放进 [AppStorage] 缓存。新增命名空间不必加，
+         * 只影响「第一次读要不要多走一次加锁」。
          */
         val HOT_NAMESPACES = arrayOf(
             "appearance_settings",     // 壁纸变换 + 卡片参数

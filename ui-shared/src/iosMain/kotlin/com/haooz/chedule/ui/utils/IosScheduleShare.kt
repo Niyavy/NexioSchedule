@@ -43,16 +43,10 @@ import platform.UIKit.UIPopoverPresentationController
 import platform.UIKit.popoverPresentationController
 
 /**
- * iOS 的「分享课表」全流程（对应 Android `ScheduleExport.performScheduleShare`）。
- *
- * 流程：共享层读课表 → 序列化成 JSON → POST 口令服务（共享 `HttpService` = NSURLSession）
- * → 口令复制到剪贴板（`UIPasteboard`）→ 模板图绘口令 → PNG → `UIActivityViewController` 分享。
- *
- * 上传 + JSON 是跨平台的，但 Android 现有 `ShareCodeApi` 还在用 OkHttp + JSONObject；
- * 为 Android 零回归，这里仅 iOS 侧重写、复用共享网络与 JSON 层，不动 Android 那份。
- *
- * 出图必须用 skia：iOS 没有 `android.graphics`，在模板 1417×1417、口令框 (121,600)-(1296,775)
- * 上绘字，常量与 Android `ShareImageGenerator` 逐字一致，保证两端观感一致。
+ * iOS「分享课表」全流程（对应 Android `ScheduleExport.performScheduleShare`）：共享层读课表 → JSON → POST 口令服务
+ * （共享 `HttpService`=NSURLSession）→ 口令复制到 `UIPasteboard` → 模板图绘口令 → PNG → `UIActivityViewController`。
+ * 复用共享网络/JSON 层，不动仍用 OkHttp+JSONObject 的 Android `ShareCodeApi`（零回归）。
+ * 出图用 skia（iOS 无 `android.graphics`）；模板 1417×1417、口令框 (121,600)-(1296,775)，常量与 Android `ShareImageGenerator` 逐字一致。
  */
 object IosScheduleShare {
 
@@ -83,13 +77,13 @@ object IosScheduleShare {
     ) {
         val scheduleMap = buildShareScheduleMap(CourseRepository.getInstance(), scheduleName)
         if (scheduleMap == null) {
-            showToast(L("「%s」课表为空，无法分享", "\"%s\" is empty and cannot be shared")(scheduleName))
+            showToast(L("「%s」课表为空，无法分享", "\"%s\" is empty and cannot be shared", "「%s」課表為空，無法分享", "「%s」課表為空，無法分享", "「%s」の時間割は空のため共有できません")(scheduleName))
             return
         }
         onSharingChanged(true)
         scope.launch {
             try {
-                showToast(L("正在生成分享口令…", "Generating share code…")())
+                showToast(L("正在生成分享口令…", "Generating share code…", "正在生成分享口令…", "正在生成分享口令…", "共有コードを生成中…")())
                 val json = toJsonElement(scheduleMap).toString()
                 createShare(scheduleName, json).fold(
                     onSuccess = { created ->
@@ -99,18 +93,15 @@ object IosScheduleShare {
                         val ok = shareCard(code, scheduleName, validMinutes)
                         if (ok) {
                             showToast(
-                                L(
-                                    "口令已复制：「%s」%s 分钟内有效",
-                                    "Code copied: \"%s\". Valid for %s minutes",
-                                )(code, validMinutes),
+                                L("口令已复制：「%s」%s 分钟内有效", "Code copied: \"%s\". Valid for %s minutes", "口令已複製：「%s」%s 分鐘內有效", "口令已複製：「%s」%s 分鐘內有效", "共有コードをコピーしました：「%s」%s 分間有効")(code, validMinutes),
                                 longDuration = true,
                             )
                         } else {
-                            showToast(L("口令已复制「%s」，但生成图片失败", "Code copied: \"%s\", but generating the image failed")(code), longDuration = true)
+                            showToast(L("口令已复制「%s」，但生成图片失败", "Code copied: \"%s\", but generating the image failed", "口令已複製「%s」，但生成圖片失敗", "口令已複製「%s」，但生成圖片失敗", "コード「%s」をコピーしましたが、画像の生成に失敗しました")(code), longDuration = true)
                         }
                     },
                     onFailure = { e ->
-                        showToast(L("分享失败：%s", "Share failed: %s")(e.message ?: L("网络错误", "Network error")()))
+                        showToast(L("分享失败：%s", "Share failed: %s", "分享失敗：%s", "分享失敗：%s", "共有に失敗しました：%s")(e.message ?: L("网络错误", "Network error", "網路錯誤", "網絡錯誤", "ネットワークエラー")()))
                     },
                 )
             } finally {
@@ -135,15 +126,15 @@ object IosScheduleShare {
                 if (!resp.isSuccessful) {
                     val err = runCatching { parseJsonObject(text).optString("error") }.getOrDefault("")
                     return@withContext Result.failure(
-                        IllegalStateException(err.ifBlank { L("服务器错误 HTTP %s", "Server error HTTP %s")(resp.code) })
+                        IllegalStateException(err.ifBlank { L("服务器错误 HTTP %s", "Server error HTTP %s", "伺服器錯誤 HTTP %s", "伺服器錯誤 HTTP %s", "サーバーエラー HTTP %s")(resp.code) })
                     )
                 }
                 val parsed = runCatching { parseJsonObject(text) }.getOrNull()
                 val code = parsed?.optString("code").orEmpty()
                 if (code.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException(L("服务器未返回口令", "The server did not return a share code")()))
+                    return@withContext Result.failure(IllegalStateException(L("服务器未返回口令", "The server did not return a share code", "伺服器未返回口令", "伺服器未返回口令", "サーバーが共有コードを返しませんでした")()))
                 }
-                // 有效期以服务端 expires_in 为准（与 Android 同口径），别再写死 30 分钟
+                // 有效期以服务端 expires_in 为准（与 Android 同口径）
                 val validMinutes = ((parsed?.optInt("expires_in", 1800) ?: 1800) + 59) / 60
                 Result.success(code to validMinutes.coerceAtLeast(1))
             } catch (e: Exception) {
@@ -185,8 +176,7 @@ object IosScheduleShare {
         val widthCap = if (code.isNotEmpty()) boxWidth / (code.length * 0.95f) else heightCap
         val textSize = minOf(heightCap, widthCap).coerceAtLeast(36f)
 
-        // skiko 没有 makeFromName/makeDefault（实测 Unresolved），走 FontMgr 匹配：
-        // 传 null 家族名 = 系统默认字体，只指定 bold 字重
+        // skiko 无 makeFromName/makeDefault，走 FontMgr 匹配：null 家族名为系统默认，只指定 bold 字重。
         val typeface = FontMgr.default.matchFamilyStyle(null, FontStyle.BOLD)
         val font = Font(typeface, textSize)
         val paint = Paint().apply { color = 0xFF1C1C1E.toInt() }
@@ -214,10 +204,7 @@ object IosScheduleShare {
         if (!nsData.writeToFile(tmpPath, atomically = true)) return false
         val image = UIImage.imageWithContentsOfFile(tmpPath) ?: return false
 
-        val text = L(
-            "我分享了课表「%s」\n口令：%s\n打开 Nexio课程表，用口令导入即可（%s 分钟内有效）",
-            "I shared my schedule \"%s\"\nCode: %s\nOpen Nexio Schedule and import with this code (valid for %s minutes)"
-        )(scheduleName, code, validMinutes)
+        val text = L("我分享了课表「%s」\n口令：%s\n打开 Nexio课程表，用口令导入即可（%s 分钟内有效）", "I shared my schedule \"%s\"\nCode: %s\nOpen Nexio Schedule and import with this code (valid for %s minutes)", "我分享了課表「%s」\n口令：%s\n開啟 Nexio課程表，用口令匯入即可（%s 分鐘內有效）", "我分享了課表「%s」\n口令：%s\n打開 Nexio課程表，用口令導入即可（%s 分鐘內有效）", "時間割「%s」を共有しました\n共有コード：%s\nNexio 時間割を開き、コードでインポートしてください（%s 分間有効）")(scheduleName, code, validMinutes)
         val controller = UIActivityViewController(
             activityItems = listOf(image, text),
             applicationActivities = null,

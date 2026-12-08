@@ -67,62 +67,62 @@ import com.haooz.chedule.data.util.todayLocalDate
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.HolidayStr
 import com.haooz.chedule.i18n.orDefaultName
-import com.haooz.nexioui.iconbutton.IconButton
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
-import com.haooz.nexioui.cardexpand.CardExpand
-import com.haooz.nexioui.daterangecalendar.CalendarStrings
-import com.haooz.nexioui.daterangecalendar.DateRangeCalendar
-import com.haooz.nexioui.daterangecalendar.DualDateCalendar
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.chedule.ui.components.pageTopExtra
-import com.haooz.chedule.ui.components.text.miuix.Text as Text
-import com.haooz.softglass.backdrop.GlassBackdrop
-import com.haooz.softglass.shape.ContinuousCapsule
-import com.haooz.softglass.shape.ContinuousRoundedRectangle
-import kotlin.math.floor
-import kotlinx.coroutines.launch
-import kotlinx.datetime.Clock
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.isoDayNumber
-import kotlinx.datetime.todayIn
-import com.haooz.nexioui.button.Button
-import com.haooz.nexioui.button.ButtonDefaults
-import com.haooz.nexioui.card.Card
-import com.haooz.nexioui.card.CardDefaults
-import com.haooz.nexioui.dropdown.DropdownDefaults
-import com.haooz.nexioui.dropdown.DropdownEntry
-import com.haooz.nexioui.dropdown.DropdownItem
-import com.haooz.nexioui.textfield.TextField
-import com.haooz.nexioui.numberpicker.NumberPicker
-import com.haooz.nexioui.scaffold.Scaffold
-import com.haooz.nexioui.smalltitle.SmallTitle
-import com.haooz.nexioui.button.FlatTextButton
-import com.haooz.nexioui.icon.NexioIcons
-import com.haooz.nexioui.icon.extended.Close
-import com.haooz.nexioui.icon.extended.Delete
-import com.haooz.nexioui.icon.extended.Info
-import com.haooz.nexioui.icon.extended.Ok
-import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
-import com.haooz.nexioui.topappbar.SharedScrollBehavior
-import com.haooz.nexioui.topappbar.collapsibleTopInset
-import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.chedule.ui.components.sheetContentBottomInset
+import com.haooz.chedule.ui.components.text.miuix.Text
+import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.nexioui.blurbottomsheet.BackdropHolder
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheet
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheetTablet
 import com.haooz.nexioui.blurbottomsheet.LocalBlurBottomSheetContentExpanded
 import com.haooz.nexioui.blurbottomsheet.LocalSheetContentBackdrop
 import com.haooz.nexioui.blurbottomsheet.LocalSheetTopBarMaterial
+import com.haooz.nexioui.button.Button
+import com.haooz.nexioui.button.ButtonDefaults
+import com.haooz.nexioui.button.FlatTextButton
+import com.haooz.nexioui.card.Card
+import com.haooz.nexioui.card.CardDefaults
+import com.haooz.nexioui.cardexpand.CardExpand
+import com.haooz.nexioui.daterangecalendar.CalendarStrings
+import com.haooz.nexioui.daterangecalendar.DateRangeCalendar
+import com.haooz.nexioui.daterangecalendar.DualDateCalendar
+import com.haooz.nexioui.dropdown.DropdownDefaults
+import com.haooz.nexioui.dropdown.DropdownEntry
+import com.haooz.nexioui.dropdown.DropdownItem
+import com.haooz.nexioui.icon.NexioIcons
+import com.haooz.nexioui.icon.extended.Close
+import com.haooz.nexioui.icon.extended.Delete
+import com.haooz.nexioui.icon.extended.Info
+import com.haooz.nexioui.icon.extended.Ok
+import com.haooz.nexioui.iconbutton.IconButton
+import com.haooz.nexioui.numberpicker.NumberPicker
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.overlaypopup.OverlayPopup
 import com.haooz.nexioui.overlaypopup.PopupAlignment
 import com.haooz.nexioui.overlaypopup.PopupColumn
-import com.haooz.nexioui.arrowpreference.ArrowPreference
-import com.haooz.nexioui.switchpreference.SwitchPreference
-import com.haooz.softglass.shape.continuousClip
-import com.haooz.chedule.ui.components.sheetContentBottomInset
-import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrolledge.scrollEdge
+import com.haooz.nexioui.scaffold.Scaffold
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.smalltitle.SmallTitle
+import com.haooz.nexioui.switchpreference.SwitchPreference
+import com.haooz.nexioui.textfield.TextField
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
+import com.haooz.nexioui.topappbar.SharedScrollBehavior
+import com.haooz.nexioui.topappbar.collapsibleTopInset
+import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.softglass.backdrop.GlassBackdrop
+import com.haooz.softglass.shape.ContinuousCapsule
+import com.haooz.softglass.shape.ContinuousRoundedRectangle
+import com.haooz.softglass.shape.continuousClip
+import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
+import kotlinx.datetime.todayIn
+import kotlin.math.floor
+import kotlin.time.Clock
 
 // commonMain 没有 JVM 的 String.format（原来是 "%04d-%02d-%02d".format(...)），改用 padStart 手写零填充日期
 private fun isoDate(year: Int, month: Int, day: Int): String =
@@ -316,17 +316,17 @@ fun HolidaySettingsScreen(
         val defaultDate = if (today.year == year) {
             today
         } else {
-            val day = today.dayOfMonth.coerceAtMost(
-                LocalDate(year, today.monthNumber, 1).lengthOfMonth()
+            val day = today.day.coerceAtMost(
+                LocalDate(year, today.month.number, 1).lengthOfMonth()
             )
-            LocalDate(year, today.monthNumber, day)
+            LocalDate(year, today.month.number, day)
         }
         startYear = defaultDate.year
-        startMonth = defaultDate.monthNumber
-        startDay = defaultDate.dayOfMonth
+        startMonth = defaultDate.month.number
+        startDay = defaultDate.day
         endYear = defaultDate.year
-        endMonth = defaultDate.monthNumber
-        endDay = defaultDate.dayOfMonth
+        endMonth = defaultDate.month.number
+        endDay = defaultDate.day
         followDateValue = null
         showDialog = true
     }
@@ -344,11 +344,11 @@ fun HolidaySettingsScreen(
             else HolidayStr.defaultHolidayName
         )
         startYear = start.year
-        startMonth = start.monthNumber
-        startDay = start.dayOfMonth
+        startMonth = start.month.number
+        startDay = start.day
         endYear = end.year
-        endMonth = end.monthNumber
-        endDay = end.dayOfMonth
+        endMonth = end.month.number
+        endDay = end.day
         // 调休日还没配映射时，按「补班日倒序、从假期最后一个工作日往前拿」预填一个建议值。
         // 只填进弹窗不落库：用户点保存才生效，没配过的条目库里保持 -1（不会擅自改课表）。
         val suggestion = if (entry.type == HolidayManager.TYPE_WORKSWAP) {
@@ -509,7 +509,7 @@ fun HolidaySettingsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(listState, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
@@ -645,11 +645,10 @@ fun HolidaySettingsScreen(
                                     showToast(HolidayStr.noSectionsConfigured())
                                 } else {
                                     editingBeforeCourseExclusion = true
-                                    val maxSection = configuredSectionCount
                                     pendingStartSection = beforeCourseExclusion.startSection
-                                        .coerceIn(1, maxSection)
+                                        .coerceIn(1, configuredSectionCount)
                                     pendingEndSection = beforeCourseExclusion.endSection
-                                        .coerceIn(pendingStartSection, maxSection)
+                                        .coerceIn(pendingStartSection, configuredSectionCount)
                                     showSectionRangeDialog = true
                                 }
                             },
@@ -679,10 +678,11 @@ fun HolidaySettingsScreen(
                                     showToast(HolidayStr.noSectionsConfigured())
                                 } else {
                                     editingBeforeCourseExclusion = false
-                                    val maxSection = configuredSectionCount
-                                    pendingStartSection = endCourseExclusion.startSection.coerceIn(1, maxSection)
+                                    pendingStartSection = endCourseExclusion.startSection.coerceIn(1,
+                                        configuredSectionCount
+                                    )
                                     pendingEndSection = endCourseExclusion.endSection
-                                        .coerceIn(pendingStartSection, maxSection)
+                                        .coerceIn(pendingStartSection, configuredSectionCount)
                                     showSectionRangeDialog = true
                                 }
                             },
@@ -695,6 +695,7 @@ fun HolidaySettingsScreen(
 
     EntryEditDialog(
         show = showDialog,
+        liquidGlassBackdrop = liquidGlassBackdrop,
         dialogTitle = if (editingEntry == null) {
             if (dialogType == HolidayManager.TYPE_HOLIDAY) {
                 HolidayStr.addHoliday()
@@ -809,6 +810,7 @@ fun HolidaySettingsScreen(
 
     TeachingWeekRuleEditDialog(
         show = showTeachingWeekRuleDialog,
+        liquidGlassBackdrop = liquidGlassBackdrop,
         isEditing = editingTeachingWeekRuleIndex >= 0,
         firstWeek = firstOriginalWeek,
         firstWeekSummary = HolidayStr.originalWeekN(firstOriginalWeek) + " · " + formatDateRange(firstOriginalWeek, 1, 7),
@@ -869,7 +871,7 @@ fun HolidaySettingsScreen(
 }
 
 private fun formatTeachingDate(date: LocalDate): String =
-    "${date.year}/${date.monthNumber.toString().padStart(2, '0')}/${date.dayOfMonth.toString().padStart(2, '0')}"
+    "${date.year}/${date.month.number.toString().padStart(2, '0')}/${date.day.toString().padStart(2, '0')}"
 
 internal data class TeachingWeekRulePreview(
     val firstPartDateRange: String?,
@@ -902,7 +904,7 @@ internal fun buildTeachingWeekRulePreview(
 private fun formatTeachingDateRange(startDate: LocalDate?, endDate: LocalDate?): String? {
     if (startDate == null || endDate == null || endDate < startDate) return null
     val endLabel = if (startDate.year == endDate.year) {
-        "${endDate.monthNumber.toString().padStart(2, '0')}/${endDate.dayOfMonth.toString().padStart(2, '0')}"
+        "${endDate.month.number.toString().padStart(2, '0')}/${endDate.day.toString().padStart(2, '0')}"
     } else {
         formatTeachingDate(endDate)
     }
@@ -953,6 +955,7 @@ private fun TeachingWeekRuleEditDialog(
     onDismiss: () -> Unit,
     onSave: () -> Unit,
     onSheetContentBackdropCreated: ((GlassBackdrop?) -> Unit)? = null,
+    liquidGlassBackdrop: GlassBackdrop? = null,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val isTablet = isTabletWidth()
@@ -992,16 +995,15 @@ private fun TeachingWeekRuleEditDialog(
             shadowAlpha = material.shadowAlpha,
         )
     }
+    val contentScroll = rememberScrollState()
     val sheetContent: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(0.dp),
                 colors = CardDefaults.defaultColors(
-                    // 卡底色：莫奈取色下跟随 surfaceContainerHigh（比 sheet 底亮一档，
-                    // 与 AddEditCourseBottomSheet / AddCourseDialog 同一套）；非莫奈保持原硬编码
-                    color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-                    else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF),
+                    // 卡底色与所有 bottom sheet 卡片统一
+                    color = if (!NexioTheme.isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF484848).copy(alpha = 0.5f),
                     contentColor = NexioTheme.colorScheme.onSurface,
                 ),
             ) {
@@ -1024,9 +1026,8 @@ private fun TeachingWeekRuleEditDialog(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(0.dp),
                 colors = CardDefaults.defaultColors(
-                    // 同上：莫奈取色下跟随 surfaceContainerHigh
-                    color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-                    else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF),
+                    // 同上：与所有 bottom sheet 卡片统一
+                    color = if (!NexioTheme.isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF484848).copy(alpha = 0.5f),
                     contentColor = NexioTheme.colorScheme.onSurface,
                 ),
             ) {
@@ -1084,10 +1085,25 @@ private fun TeachingWeekRuleEditDialog(
         }
     }
 
+    // 周次、星期与预览结论共同决定卡片内容
+    val contentRecordKey = remember(
+        firstWeek, firstWeekSummary, secondWeek, secondWeekSummary,
+        firstEndWeekday, preview, validationError, isEditing, isDark,
+    ) {
+        listOf(
+            firstWeek, firstWeekSummary, secondWeek, secondWeekSummary,
+            firstEndWeekday, preview, validationError, isEditing, isDark,
+        )
+    }
+    val contentMustRecord: () -> Boolean = remember(contentScroll) {
+        { contentScroll.isScrollInProgress }
+    }
+
     if (isTablet) {
         BlurBottomSheetTablet(
             show = show,
             title = if (isEditing) HolidayStr.editReorgRule() else HolidayStr.addReorgRule(),
+            liquidGlassBackdrop = liquidGlassBackdrop,
             dimBackground = true,
             onDismissRequest = onDismiss,
             startAction = startAction,
@@ -1101,9 +1117,10 @@ private fun TeachingWeekRuleEditDialog(
                         if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                         else Modifier,
                     )
-                    .verticalScroll(rememberScrollState())
+                    .scrollEdge(contentScroll)
+                    .verticalScroll(contentScroll)
                     .padding(horizontal = 16.dp)
-                    .sheetContentBottomInset(isTablet),
+                    .sheetContentBottomInset(true),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Spacer(modifier = Modifier.height(56.dp))
@@ -1114,11 +1131,14 @@ private fun TeachingWeekRuleEditDialog(
         BlurBottomSheet(
             show = show,
             title = if (isEditing) HolidayStr.editReorgRule() else HolidayStr.addReorgRule(),
+            liquidGlassBackdrop = liquidGlassBackdrop,
             dimBackground = true,
             onDismissRequest = onDismiss,
             startAction = startAction,
             endAction = endAction,
             onSheetContentBackdropCreated = onSheetContentBackdropCreated,
+            contentRecordKey = contentRecordKey,
+            contentMustRecord = contentMustRecord,
         ) {
             Column(
                 modifier = Modifier
@@ -1127,9 +1147,10 @@ private fun TeachingWeekRuleEditDialog(
                         if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                         else Modifier,
                     )
-                    .verticalScroll(rememberScrollState())
+                    .scrollEdge(contentScroll)
+                    .verticalScroll(contentScroll)
                     .padding(horizontal = 16.dp)
-                    .sheetContentBottomInset(isTablet),
+                    .sheetContentBottomInset(false),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Spacer(modifier = Modifier.height(58.dp))
@@ -1159,9 +1180,8 @@ private fun TeachingWeekRulePreviewCard(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
         colors = CardDefaults.defaultColors(
-            // 卡底色：莫奈取色下跟随 surfaceContainerHigh（本组件只在 sheet 内使用）
-            color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-            else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF),
+            // 卡底色与所有 bottom sheet 卡片统一（本组件只在 sheet 内使用）
+            color = if (!NexioTheme.isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF484848).copy(alpha = 0.5f),
             contentColor = NexioTheme.colorScheme.onSurface,
         ),
     ) {
@@ -1713,7 +1733,7 @@ private fun DataManagementCard(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
     ) {
-        OverlayDropdownMenu(
+        OptionDropdownMenu(
             entry = DropdownEntry(
                 yearRange.map { selectedYear ->
                     DropdownItem(
@@ -1836,7 +1856,6 @@ private fun displayDate(value: String): String {
 }
 
 // 根据指定周次和星期，计算其对应的真实日期（以开学所在周的周一作为第 1 周起点）
-// 注意：原来的 `context: Context` 形参从未被使用（函数体只用 CourseRepository），迁 :ui-shared 时删掉
 private fun followDate(
     followWeek: String,
     followWeekday: String,
@@ -1861,7 +1880,7 @@ private fun entrySummary(entry: HolidayEntry): String {
         val mapping = when {
             entry.followLocalDate() != null -> {
                 val date = entry.followLocalDate()!!
-                HolidayStr.classOnN(date.monthNumber, date.dayOfMonth)
+                HolidayStr.classOnN(date.month.number, date.day)
             }
             entry.followWeek > 0 && entry.followWeekday in 1..7 ->
                 HolidayStr.weekWeekdayN(entry.followWeek, HolidayStr.weekdays[entry.followWeekday - 1]())
@@ -1890,6 +1909,18 @@ private fun AnnualAddCard(
         )
     }
 }
+
+/** 日历文案：调休/假期日历共用，连接符与日期格式跟随本地化。 */
+@Composable
+private fun calendarStrings(): CalendarStrings = CalendarStrings(
+    weekdayLabels = HolidayStr.weekdayChars.map { it() },
+    monthTitle = { y, m -> HolidayStr.yearMonthN(y, m) },
+    dateSeparator = HolidayStr.makeupConnector(),
+    formatDate = { date -> HolidayStr.monthDayN(date.month.number, date.day) },
+    pickDateLabel = HolidayStr.pickDateShort(),
+    previousMonthContentDescription = HolidayStr.prevMonth(),
+    nextMonthContentDescription = HolidayStr.nextMonth(),
+)
 
 // ---------- 编辑弹窗 ----------
 
@@ -1922,17 +1953,16 @@ private fun EntryEditDialog(
     onDeleteClick: () -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit,
+    liquidGlassBackdrop: GlassBackdrop? = null,
 ) {
     val isHoliday = dialogType == HolidayManager.TYPE_HOLIDAY
     val hapticFeedback = LocalHapticFeedback.current
     val isTablet = isTabletWidth()
     val isDark = NexioTheme.colorScheme.background.luminance() < 0.5f
-    val cardColor = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-    else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF)
+    val cardColor = if (!NexioTheme.isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF484848).copy(alpha = 0.5f)
     val canSave = name.isNotBlank()
 
-    // 顶栏按钮：左 × 取消，右 ✓ 保存。⚠ backdrop 必须取 LocalSheetContentBackdrop ——
-    // sheet 顶栏是浮在内容之上的，不喂 backdrop 就是一块实心色块。
+    // 顶栏按钮：左 × 取消，右 ✓ 保存。backdrop 取 LocalSheetContentBackdrop，否则顶栏是实心色块。
     val startAction: @Composable () -> Unit = {
         val material = LocalSheetTopBarMaterial.current
         IconButton(
@@ -1970,30 +2000,15 @@ private fun EntryEditDialog(
             shadowAlpha = material.shadowAlpha,
         )
     }
+    val contentScroll = rememberScrollState()
     val sheetContent: @Composable () -> Unit = {
-        // 一字段一块：控件放 Card，标题走 SmallTitle。
-        //
-        // ⚠ 两层 Column 是刻意的：外层管「块与块」之间的 12dp；内层只管「标题 + 它自己的
-        //    卡片」，间距 0 —— 标题浮在卡片上方会显得空一大截。SmallTitle 自带的
-        //    bottomPadding 也在 [SHEET_TITLE_PADDING] 里归零。
-        //
-        // ⚠ 左对齐：外层 16dp + 标题左 12dp = 28dp；卡片内文字同样 padding 12dp = 28dp。
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Card(
+            TextField(
+                name,
+                onNameChange,
+                label = HolidayStr.nameLabel(),
                 modifier = Modifier.fillMaxWidth(),
-                insideMargin = PaddingValues(0.dp),
-                colors = CardDefaults.defaultColors(
-                    color = cardColor,
-                    contentColor = NexioTheme.colorScheme.onSurface,
-                ),
-            ) {
-                TextField(
-                    name,
-                    onNameChange,
-                    label = HolidayStr.nameLabel(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            )
 
             if (!isHoliday) {
                 Column {
@@ -2014,14 +2029,11 @@ private fun EntryEditDialog(
                             secondaryDate = followDate,
                             onPrimaryChange = { date ->
                                 onStartYearChange(date.year)
-                                onStartMonthChange(date.monthNumber)
-                                onStartDayChange(date.dayOfMonth)
+                                onStartMonthChange(date.month.number)
+                                onStartDayChange(date.day)
                             },
                             onSecondaryChange = { date -> onFollowDateChange(date) },
-                            strings = CalendarStrings(
-                                weekdayLabels = HolidayStr.weekdayChars.map { it() },
-                                monthTitle = { y, m -> HolidayStr.yearMonthN(y, m) },
-                            ),
+                            strings = calendarStrings(),
                             resetKey = show,
                             yearRange = yearRange,
                             startWithSecondary = dualStartsOnSecondary,
@@ -2048,21 +2060,18 @@ private fun EntryEditDialog(
                         DateRangeCalendar(
                             selectedStart = LocalDate(startYear, startMonth, startDay),
                             selectedEnd = LocalDate(endYear, endMonth, endDay),
-                            strings = CalendarStrings(
-                                weekdayLabels = HolidayStr.weekdayChars.map { it() },
-                                monthTitle = { y, m -> HolidayStr.yearMonthN(y, m) },
-                            ),
+                            strings = calendarStrings(),
                             resetKey = show,
                             yearRange = yearRange,
                             modifier = Modifier.fillMaxWidth(),
                             onRangeSelected = { start, end ->
                                 onStartYearChange(start.year)
-                                onStartMonthChange(start.monthNumber)
-                                onStartDayChange(start.dayOfMonth)
+                                onStartMonthChange(start.month.number)
+                                onStartDayChange(start.day)
                                 if (end != null) {
                                     onEndYearChange(end.year)
-                                    onEndMonthChange(end.monthNumber)
-                                    onEndDayChange(end.dayOfMonth)
+                                    onEndMonthChange(end.month.number)
+                                    onEndDayChange(end.day)
                                 }
                             },
                         )
@@ -2102,11 +2111,26 @@ private fun EntryEditDialog(
         }
     }
 
+    // 名称、日期与类型决定表单内容
+    val contentRecordKey = remember(
+        name, dialogType, startYear, startMonth, startDay, endYear, endMonth, endDay,
+        followDate, canDelete, dualStartsOnSecondary, isDark,
+    ) {
+        listOf(
+            name, dialogType, startYear, startMonth, startDay, endYear, endMonth, endDay,
+            followDate, canDelete, dualStartsOnSecondary, isDark,
+        )
+    }
+    val contentMustRecord: () -> Boolean = remember(contentScroll) {
+        { contentScroll.isScrollInProgress }
+    }
+
     if (isTablet) {
         BlurBottomSheetTablet(
             show = show,
             title = dialogTitle,
             dimBackground = true,
+            liquidGlassBackdrop = liquidGlassBackdrop,
             onDismissRequest = onDismiss,
             startAction = startAction,
             endAction = endAction,
@@ -2118,9 +2142,10 @@ private fun EntryEditDialog(
                         if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                         else Modifier,
                     )
-                    .verticalScroll(rememberScrollState())
+                    .scrollEdge(contentScroll)
+                    .verticalScroll(contentScroll)
                     .padding(horizontal = 16.dp)
-                    .sheetContentBottomInset(isTablet),
+                    .sheetContentBottomInset(true),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Spacer(modifier = Modifier.height(56.dp))
@@ -2132,9 +2157,12 @@ private fun EntryEditDialog(
             show = show,
             title = dialogTitle,
             dimBackground = true,
+            liquidGlassBackdrop = liquidGlassBackdrop,
             onDismissRequest = onDismiss,
             startAction = startAction,
             endAction = endAction,
+            contentRecordKey = contentRecordKey,
+            contentMustRecord = contentMustRecord,
         ) {
             Column(
                 modifier = Modifier
@@ -2143,9 +2171,10 @@ private fun EntryEditDialog(
                         if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                         else Modifier,
                     )
-                    .verticalScroll(rememberScrollState())
+                    .scrollEdge(contentScroll)
+                    .verticalScroll(contentScroll)
                     .padding(horizontal = 16.dp)
-                    .sheetContentBottomInset(isTablet),
+                    .sheetContentBottomInset(false),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Spacer(modifier = Modifier.height(58.dp))

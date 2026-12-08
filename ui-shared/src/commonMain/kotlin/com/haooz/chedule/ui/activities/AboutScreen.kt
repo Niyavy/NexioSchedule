@@ -26,10 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -42,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -68,57 +67,59 @@ import com.haooz.chedule.data.platform.ioDispatcher
 import com.haooz.chedule.data.platform.showToast
 import com.haooz.chedule.i18n.AboutStr
 import com.haooz.chedule.i18n.AppLanguage
+import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.LanguagePref
 import com.haooz.chedule.i18n.LanguageStore
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
-import com.haooz.chedule.i18n.CommonStr
-import com.haooz.nexioui.iconbutton.IconButton
-import com.haooz.nexioui.cardexpand.CardExpand
-import com.haooz.chedule.ui.components.text.material.Text as Text
-import com.haooz.nexioui.background.BgEffectBackground
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
+import com.haooz.chedule.ui.components.text.material.Text
 import com.haooz.chedule.ui.effects.miuix.rememberBlurBackdrop
 import com.haooz.chedule.ui.navigation.AppRoute
 import com.haooz.chedule.ui.utils.AppMaterialSettings
+import com.haooz.chedule.ui.utils.LocalContentFrozen
 import com.haooz.chedule.ui.utils.LocalNativeDocumentChrome
+import com.haooz.chedule.ui.utils.LocalPageVisible
 import com.haooz.chedule.ui.utils.hostVerticalBarEdge
 import com.haooz.chedule.ui.utils.isAppDarkTheme
 import com.haooz.chedule.uishared.resources.Res
 import com.haooz.chedule.uishared.resources.ic_gitee
 import com.haooz.chedule.uishared.resources.ic_github
+import com.haooz.nexioui.arrowpreference.ArrowPreference
+import com.haooz.nexioui.background.BgEffectBackground
+import com.haooz.nexioui.button.ButtonDefaults
+import com.haooz.nexioui.button.FlatTextButton
+import com.haooz.nexioui.card.Card
+import com.haooz.nexioui.card.CardDefaults
+import com.haooz.nexioui.cardexpand.CardExpand
+import com.haooz.nexioui.dropdown.DropdownDefaults
+import com.haooz.nexioui.dropdown.DropdownEntry
+import com.haooz.nexioui.dropdown.DropdownItem
+import com.haooz.nexioui.icon.NexioIcons
+import com.haooz.nexioui.icon.extended.ChevronBackward
+import com.haooz.nexioui.icon.extended.ChevronForward
+import com.haooz.nexioui.iconbutton.IconButton
+import com.haooz.nexioui.overlaydialog.OverlayDialog
+import com.haooz.nexioui.progressiveblurtopbar.ProgressiveBlurTopBar
+import com.haooz.nexioui.scaffold.Scaffold
+import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.topappbar.CollapsibleTopAppBar
+import com.haooz.nexioui.topappbar.rememberSharedScrollBehavior
+import com.haooz.nexioui.topbarmaterial.rememberTopBarMaterialState
+import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.softglass.backdrop.GlassBackdrop
-import com.haooz.softglass.backdrop.backdrops.layerBackdrop as liquidGlassLayerBackdrop
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
-import com.haooz.nexioui.button.ButtonDefaults
-import com.haooz.nexioui.card.Card
-import com.haooz.nexioui.dropdown.DropdownDefaults
-import com.haooz.nexioui.dropdown.DropdownEntry
-import com.haooz.nexioui.dropdown.DropdownItem
-import com.haooz.nexioui.card.CardDefaults
-import androidx.compose.material3.Icon
-import com.haooz.nexioui.scaffold.Scaffold
-import com.haooz.nexioui.button.FlatTextButton
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
-import com.haooz.nexioui.icon.NexioIcons
-import com.haooz.nexioui.icon.basic.ArrowRight
-import com.haooz.nexioui.icon.extended.ChevronBackward
-import com.haooz.nexioui.icon.extended.ChevronForward
-import com.haooz.nexioui.topappbar.CollapsibleTopAppBar
-import com.haooz.nexioui.progressiveblurtopbar.ProgressiveBlurTopBar
-import com.haooz.nexioui.window.isTabletWidth
-import com.haooz.nexioui.topappbar.rememberSharedScrollBehavior
-import com.haooz.nexioui.topbarmaterial.rememberTopBarMaterialState
-import com.haooz.nexioui.overlaydialog.OverlayDialog
-import com.haooz.nexioui.arrowpreference.ArrowPreference
-import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
-import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
+import com.haooz.softglass.backdrop.backdrops.layerBackdrop as liquidGlassLayerBackdrop
 
 /** 顶部留白高度（图标/名称/版本号区域下方） */
 private val LogoSpacerHeight = 340.dp
@@ -171,7 +172,7 @@ fun AboutScreen(
     val uiScope = rememberCoroutineScope()
     var recordingActive by remember { mutableStateOf(diagnosticRecorder.isRecording) }
     var canShareRecording by remember { mutableStateOf(diagnosticRecorder.hasReadyRecording) }
-    var recordingElapsedSec by remember { mutableStateOf(0) }
+    var recordingElapsedSec by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var exportingCrashLog by remember { mutableStateOf(false) }
 
     // 恢复上次被中断的录制：Application 启动已在后台做，这里兜底等待一次再读状态
@@ -194,7 +195,7 @@ fun AboutScreen(
             canShareRecording = diagnosticRecorder.hasReadyRecording
             recordingElapsedSec = (diagnosticRecorder.recordingElapsedMs() / 1000L).toInt()
             if (!diagnosticRecorder.isRecording) break
-            kotlinx.coroutines.delay(1000)
+            kotlinx.coroutines.delay(1000.milliseconds)
         }
         canShareRecording = diagnosticRecorder.hasReadyRecording
     }
@@ -213,9 +214,10 @@ fun AboutScreen(
         }
     }
     
-    // 背景动效常开（没有任何入口会关它）。用 mutableStateOf 只会让 BgEffectBackground 的
-    // LaunchedEffect key 与每次读取都多一层快照开销
-    val dynamicBackground = true
+    // 背景动效常开（没有任何入口会关它），但被上层页面盖住时必须停：动画循环不受 skipDrawWhen 约束。
+    // 用 mutableStateOf 只会让 BgEffectBackground 的 LaunchedEffect key 与每次读取都多一层快照开销
+    // 转场滑动期间也停：这层在搬位，流光继续逐帧重绘只会和滑动抢帧，落定后相位接着走。
+    val dynamicBackground = LocalPageVisible.current && !LocalContentFrozen.current
     var showRepoDialog by remember { mutableStateOf(false) }
     var showRevokeDialog by remember { mutableStateOf(false) }
 
@@ -293,9 +295,15 @@ fun AboutScreen(
                 .fillMaxSize()
                 .background(NexioTheme.colorScheme.background)
                 .then(
-                    // 无材质档：玻璃全关，采样录屏层不挂
+                    // 无材质档：玻璃全关，采样录屏层不挂。
+                    // 背景动效逐帧改像素，可见时照旧逐帧重录；被盖住时动效已停，
+                    // 必须停止重录——内容版本一变就触发它自己的玻璃重画，整页会被带着空转。
                     if (noneTier) Modifier
-                    else Modifier.liquidGlassLayerBackdrop(liquidGlassBackdrop)
+                    else Modifier.liquidGlassLayerBackdrop(
+                        liquidGlassBackdrop,
+                        recordKey = true,
+                        mustRecord = { dynamicBackground },
+                    )
                 )
         ) {
             BgEffectBackground(
@@ -397,7 +405,7 @@ fun AboutScreen(
                     state = lazyListState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .overScrollVertical()
+                        .scrollEdge(lazyListState, scrollBehavior)
                         .scrollEndHaptic(
                             hapticFeedbackType = HapticFeedbackType.TextHandleMove
                         )
@@ -467,6 +475,30 @@ fun AboutScreen(
                                             }
                                         ),
                                         DropdownItem(
+                                            text = CommonStr.traditionalChineseTw(),
+                                            selected = languagePref == LanguagePref.ZH_TW,
+                                            onClick = {
+                                                AppLanguage.set(LanguagePref.ZH_TW)
+                                                LanguageStore.save(LanguagePref.ZH_TW)
+                                            }
+                                        ),
+                                        DropdownItem(
+                                            text = CommonStr.traditionalChineseHk(),
+                                            selected = languagePref == LanguagePref.ZH_HK,
+                                            onClick = {
+                                                AppLanguage.set(LanguagePref.ZH_HK)
+                                                LanguageStore.save(LanguagePref.ZH_HK)
+                                            }
+                                        ),
+                                        DropdownItem(
+                                            text = CommonStr.japanese(),
+                                            selected = languagePref == LanguagePref.JA,
+                                            onClick = {
+                                                AppLanguage.set(LanguagePref.JA)
+                                                LanguageStore.save(LanguagePref.JA)
+                                            }
+                                        ),
+                                        DropdownItem(
                                             text = CommonStr.english(),
                                             selected = languagePref == LanguagePref.EN,
                                             onClick = {
@@ -476,7 +508,7 @@ fun AboutScreen(
                                         ),
                                     )
                                 )
-                                OverlayDropdownMenu(
+                                OptionDropdownMenu(
                                     title = CommonStr.appLanguage(),
                                     entry = languageEntry,
                                     collapseOnSelection = true,

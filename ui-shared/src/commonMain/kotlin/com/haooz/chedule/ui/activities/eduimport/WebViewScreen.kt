@@ -1,8 +1,7 @@
 /** WebView 页面 - 用于加载教务系统网页 */
 package com.haooz.chedule.ui.activities.eduimport
 
-// ⚠ 本文件不得出现 android.* / androidx.activity / androidx.core；
-// 需要新能力就往 WebHost 契约上加方法，而不是把平台类型带进来。
+// 本文件不引入 android.* / androidx.activity / androidx.core；新能力加到 WebHost 契约，勿带平台类型。
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -150,8 +149,6 @@ fun WebViewScreen(
     netRecorderEnabled: Boolean = false,
     webContentBackdrop: LayerBackdrop,
     contentTopPadding: Dp = 0.dp,
-    /** 右侧避让 Modifier：平板 AI 对话面板常驻右侧时给网页 / 顶栏色条 / 底栏统一避让 + 平移 */
-    webAvoidance: Modifier = Modifier,
     scheduleNames: List<String> = emptyList(),
     currentScheduleName: String = "",
     onBack: () -> Unit,
@@ -460,6 +457,18 @@ fun WebViewScreen(
 
     LaunchedEffect(onReloadRef) { onReloadRef?.invoke { webHost.reload() } }
 
+    // 录制层的采样像素由网页内容、加载进度条与顶栏色带决定。
+    // WebView 自身的滚动拿不到 Compose 侧回调，宿主每 120ms 上报一次的顶栏色是内容变化的可观测代理，
+    // 跟着它重录即可覆盖滚动；加载中首屏仍在陆续上屏、进度条也在淡入淡出，这期间逐帧录，加载结束就停。
+    val webSurface = NexioTheme.colorScheme.surface
+    val webContentRecordKey = remember(loadingProgress, topColor, webSurface) {
+        listOf(loadingProgress, topColor, webSurface)
+    }
+    val webLoadingNow by rememberUpdatedState(loadingProgress)
+    val webContentMustRecord: () -> Boolean = remember {
+        { webLoadingNow > 0.001f && webLoadingNow < 0.999f }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // 生产者包住 WebView：底部玻璃从这里实时采样页面像素
         // 顶栏在宿主层，这里只负责页面 + 底部胶囊
@@ -470,14 +479,15 @@ fun WebViewScreen(
                 // 无材质档：底部胶囊玻璃全关，页面采样录屏层不挂
                 .then(
                     if (AppMaterialSettings.isNoneTier()) Modifier
-                    else Modifier.layerBackdrop(webContentBackdrop)
+                    else Modifier.layerBackdrop(
+                        webContentBackdrop,
+                        recordKey = webContentRecordKey,
+                        mustRecord = webContentMustRecord,
+                    )
                 )
         ) {
             // 顶栏区域：宿主采到的上屏色铺满 contentTopPadding。
-            // ⚠ 必须 animateColorAsState 连续过渡：宿主采样已节流到 8Hz 且只报目标色
-            // （加变化阈值），直接 background(target) 会一跳一跳、且每次上报都触发整条顶栏
-            // 重组（CollapsibleTopAppBar 内含多个 Animatable，不便宜）；动画在 render 线程
-            // 驱动 60fps，采样降频不影响帧率，重组只在目标色离散跳变时发生（稀疏）。
+            // 顶栏色用 animateColorAsState 连续过渡：宿主采样已节流到 8Hz，直接 background(target) 会跳变并频繁重组顶栏。
             topColor?.let { color ->
                 val animatedColor by animateColorAsState(
                     targetValue = color,
@@ -488,7 +498,6 @@ fun WebViewScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(contentTopPadding)
-                        .then(webAvoidance)
                         .background(animatedColor)
                 )
             }
@@ -496,7 +505,6 @@ fun WebViewScreen(
                 modifier = Modifier
                     // 原生文档页不推：让网页铺到导航栏下面，顶部让位由系统安全区处理
                     .padding(top = if (nativeChrome != null) 0.dp else contentTopPadding)
-                    .then(webAvoidance)
                     .fillMaxSize()
             ) {
                 webHost.Content(
@@ -531,8 +539,6 @@ fun WebViewScreen(
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = dockHorizontalPadding)
-                    // 平板 AI 对话面板常驻右侧时，底栏同步避让 + 平移
-                    .then(webAvoidance)
                     // 与首页底栏同一套底部间距算法
                     .padding(bottom = bottomFloatingPadding())
                     .fillMaxWidth()

@@ -62,7 +62,7 @@ private class OkHttpHttpService(private val timeouts: HttpTimeouts) : HttpServic
     /**
      * 真流式：逐行把 SSE 交出去。
      *
-     * ⚠ 必须在 IO 线程上跑，且**不能**用 `response.body.string()` —— 那会等连接关闭，
+     * 在 IO 线程上跑，不能用 `response.body.string()` —— 那会等连接关闭，
      * 回到「想完才显示」。这里用 `source.readUtf8Line()` 阻塞读，一行到一行回调。
      */
     override suspend fun streamPost(
@@ -79,7 +79,7 @@ private class OkHttpHttpService(private val timeouts: HttpTimeouts) : HttpServic
         headers.forEach { (k, v) -> builder.header(k, v) }
 
         val call = clientFor(timeouts).newCall(builder.build())
-        // ⚠ 协程取消必须能断开连接：这是阻塞读，不挂这个钩子的话「停止」之后
+        // 协程取消必须能断开连接：这是阻塞读，不挂这个钩子的话「停止」之后
         // 这一轮 SSE 还会一直读到模型自己想完，delta 继续回灌给上层。
         val cancelHook = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
         val response = try {
@@ -89,7 +89,7 @@ private class OkHttpHttpService(private val timeouts: HttpTimeouts) : HttpServic
             throw e
         }
         try {
-            val source = response.body?.source() ?: return@withContext
+            val source = response.body.source()
             while (true) {
                 val line = source.readUtf8Line() ?: break
                 if (line.isNotBlank()) onLine(line)
@@ -120,18 +120,18 @@ private class OkHttpHttpService(private val timeouts: HttpTimeouts) : HttpServic
 
         val response = clientFor(timeouts).newCall(builder.build()).execute()
         try {
-            val bodyOrNull = response.body
+            val responseBody = response.body
             val bytes: ByteArray
             var truncated = false
-            if (maxBytes > 0 && bodyOrNull != null) {
+            if (maxBytes > 0) {
                 // 先看声明的长度：明知超限就不必去分配了
-                val declared = bodyOrNull.contentLength()
+                val declared = responseBody.contentLength()
                 if (declared > maxBytes) {
                     bytes = ByteArray(0)
                     truncated = true
                 } else {
                     // 流只能取一次，必须在 readAtMost 外面拿好
-                    val stream = bodyOrNull.byteStream()
+                    val stream = responseBody.byteStream()
                     try {
                         val (b, t) = readAtMost(maxBytes) { buf -> stream.read(buf) }
                         bytes = b
@@ -141,7 +141,7 @@ private class OkHttpHttpService(private val timeouts: HttpTimeouts) : HttpServic
                     }
                 }
             } else {
-                bytes = bodyOrNull?.bytes() ?: ByteArray(0)
+                bytes = responseBody.bytes()
             }
             HttpResult(code = response.code, bytes = bytes, truncated = truncated)
         } finally {

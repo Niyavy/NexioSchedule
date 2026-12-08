@@ -19,15 +19,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
 /**
- * 两条**纯网络**课表导入：本站分享口令 + 星链课表分享码。
- *
- * 对应 Android `ShareCodeApi.fetchShare` 与 `ThirdPartyShareImporter.importStarLink`；
- * Android 那两份还在用 OkHttp + Gson + JSONObject，为零回归不去动它们，
- * 这里复用共享 [HttpService] 与 JSON 层重抄逻辑。
- *
- * WakeUp 那条要跑**无头 WebView**（云端适配脚本），各平台实现不同，由 [wakeUpRunner] 注入。
- *
- * ⚠ **接口地址与字段名与服务端是契约**，逐字不能改（改了 Android 也一起坏）。
+ * 两条纯网络课表导入：本站分享口令 + 星链分享码，复用共享 [HttpService] 与 JSON 层。
+ * WakeUp 走无头 WebView，由 [wakeUpRunner] 按平台注入。
+ * 接口地址与字段名是与服务端的契约，不可改。
  */
 object ShareCodeImport {
 
@@ -60,7 +54,7 @@ object ShareCodeImport {
         withContext(ioDispatcher) {
             runCatching {
                 val trimmed = rawCode.trim()
-                if (trimmed.isBlank()) throw IllegalArgumentException(L("请输入口令", "Please enter a share code")())
+                if (trimmed.isBlank()) throw IllegalArgumentException(L("请输入口令", "Please enter a share code", "請輸入口令", "請輸入口令", "共有コードを入力してください")())
                 val url = "$SHARE_BASE_URL?code=${encodeQuery(trimmed)}"
                 val resp = http.get(url)
                 val text = resp.text
@@ -69,21 +63,21 @@ object ShareCodeImport {
                     val err = json?.optString("error").orEmpty()
                     throw IllegalStateException(
                         err.ifBlank {
-                            if (resp.code == 404) L("口令不存在或已过期", "Share code not found or expired")() else L("服务器错误 HTTP %s", "Server error HTTP %s")(resp.code)
+                            if (resp.code == 404) L("口令不存在或已过期", "Share code not found or expired", "口令不存在或已過期", "口令不存在或已過期", "共有コードが存在しない、または期限が切れています")() else L("服务器错误 HTTP %s", "Server error HTTP %s", "伺服器錯誤 HTTP %s", "伺服器錯誤 HTTP %s", "サーバーエラー HTTP %s")(resp.code)
                         }
                     )
                 }
                 if (json == null || !json.optBoolean("ok", false)) {
-                    throw IllegalStateException(L("口令不存在或已过期", "Share code not found or expired")())
+                    throw IllegalStateException(L("口令不存在或已过期", "Share code not found or expired", "口令不存在或已過期", "口令不存在或已過期", "共有コードが存在しない、または期限が切れています")())
                 }
                 val dataObj = json.optJsonObject("schedule_data")
-                    ?: throw IllegalStateException(L("课表数据无效", "Invalid schedule data")())
+                    ?: throw IllegalStateException(L("课表数据无效", "Invalid schedule data", "課表資料無效", "課表數據無效", "時間割データが無効です")())
                 @Suppress("UNCHECKED_CAST")
                 val data = jsonToPlainValue(dataObj) as? Map<String, Any>
-                    ?: throw IllegalStateException(L("课表数据无效", "Invalid schedule data")())
+                    ?: throw IllegalStateException(L("课表数据无效", "Invalid schedule data", "課表資料無效", "課表數據無效", "時間割データが無効です")())
                 ShareCodeFetchResult(
                     code = json.optString("code").ifBlank { trimmed },
-                    scheduleName = json.optString("schedule_name").ifBlank { L("分享的课表", "Shared Schedule")() },
+                    scheduleName = json.optString("schedule_name").ifBlank { L("分享的课表", "Shared Schedule", "分享的課表", "分享的課表", "共有された時間割")() },
                     scheduleData = data,
                 )
             }
@@ -92,10 +86,9 @@ object ShareCodeImport {
     // ── 2. 第三方（WakeUp / 星链）口令导入 ───────────────────────────
 
     /**
-     * 按来源分发。WakeUp 走无头 WKWebView 跑适配脚本，星链是纯 HTTP。
+     * 按来源分发：WakeUp 走无头 WKWebView 跑适配脚本，星链走纯 HTTP。
      *
-     * 总超时 45s 与 Android `importWakeUp` 的 `withTimeout(45_000L)` 对齐 ——
-     * 星链本来就有自己的连接/读超时，这里只是兜底，别再往上加。
+     * 总超时 45s 与 Android `importWakeUp` 对齐；星链另有自身超时，此处仅兜底。
      */
     suspend fun importThirdParty(
         source: ThirdPartyShareSource,
@@ -104,7 +97,7 @@ object ShareCodeImport {
         runCatching {
             withTimeout(45_000L) {
                 val code = extractShareKey(source, rawInput)
-                if (code.isBlank()) throw IllegalArgumentException(L("请输入%s", "Please enter %s")(source.inputLabel))
+                if (code.isBlank()) throw IllegalArgumentException(L("请输入%s", "Please enter %s", "請輸入%s", "請輸入%s", "%s を入力してください")(source.inputLabel))
                 when (source) {
                     ThirdPartyShareSource.WakeUp -> importWakeUp(code)
                     ThirdPartyShareSource.StarLink -> importStarLink(code)
@@ -120,29 +113,29 @@ object ShareCodeImport {
             val resp = http.get(STARLINK_BASE_URL + encodePath(shareCode))
             val text = resp.text
             if (!resp.isSuccessful) {
-                throw IllegalStateException(L("分享码已失效或网络异常（HTTP %s）", "Share code is invalid or the network failed (HTTP %s)")(resp.code))
+                throw IllegalStateException(L("分享码已失效或网络异常（HTTP %s）", "Share code is invalid or the network failed (HTTP %s)", "分享碼已失效或網路異常（HTTP %s）", "分享碼已失效或網絡異常（HTTP %s）", "共有コードの有効期限が切れたか、ネットワーク異常です（HTTP %s）")(resp.code))
             }
-            if (text.isBlank()) throw IllegalStateException(L("未获取到课程数据", "No course data received")())
+            if (text.isBlank()) throw IllegalStateException(L("未获取到课程数据", "No course data received", "未獲取到課程資料", "未獲取到課程數據", "授業データを取得できませんでした")())
             val envelope = runCatching { parseJsonObject(text) }.getOrNull()
-                ?: throw IllegalStateException(L("星链课表响应格式无效", "Invalid StarLink response format")())
+                ?: throw IllegalStateException(L("星链课表响应格式无效", "Invalid StarLink response format", "星鏈課表響應格式無效", "星鏈課表響應格式無效", "星链時間割のレスポンス形式が無効です")())
             val data = envelope.optJsonObject("data")
-                ?: throw IllegalStateException(L("未获取到课程数据", "No course data received")())
+                ?: throw IllegalStateException(L("未获取到课程数据", "No course data received", "未獲取到課程資料", "未獲取到課程數據", "授業データを取得できませんでした")())
             val rawCourses = data.optJsonArray("courses").orEmpty().mapCourses()
                 .map { c ->
                     ThirdPartyCourse(
-                        name = c.name.takeIf { it.isNotBlank() } ?: L("未命名课程", "Unnamed course")(),
-                        teacher = c.teacher.takeIf { it.isNotBlank() && it != "无" } ?: L("未知教师", "Unknown teacher")(),
+                        name = c.name.takeIf { it.isNotBlank() } ?: L("未命名课程", "Unnamed course", "未命名課程", "未命名課程", "名前のない授業")(),
+                        teacher = c.teacher.takeIf { it.isNotBlank() && it != "无" } ?: L("未知教师", "Unknown teacher", "未知教師", "未知教師", "担当教員不明")(),
                         position = c.location
                             .removePrefix("@")
                             .trim()
-                            .takeIf { it.isNotEmpty() } ?: L("未排地点", "No location")(),
+                            .takeIf { it.isNotEmpty() } ?: L("未排地点", "No location", "未排地點", "未排地點", "場所未設定")(),
                         day = c.weekday,
                         startSection = c.startSection,
                         endSection = c.endSection,
                         weeks = c.weeks,
                     )
                 }
-            if (rawCourses.isEmpty()) throw IllegalStateException(L("未获取到课程数据", "No course data received")())
+            if (rawCourses.isEmpty()) throw IllegalStateException(L("未获取到课程数据", "No course data received", "未獲取到課程資料", "未獲取到課程數據", "授業データを取得できませんでした")())
 
             val timeSlots = data.optJsonObject("sectionMinutes")?.entries.orEmpty()
                 .mapNotNull { (key, value) ->
@@ -168,8 +161,7 @@ object ShareCodeImport {
         }
 
     private fun minutesToTime(minutes: Int): String {
-        // ⚠ Kotlin/Native 没有 `String.format`（`"%02d".format` 直接 Unresolved），
-        // 手写补零 —— 别改成 String.format，编译不过。
+        // Kotlin/Native 没有 String.format，手写补零
         return "${(minutes / 60).pad2()}:${(minutes % 60).pad2()}"
     }
 
@@ -180,21 +172,20 @@ object ShareCodeImport {
     private suspend fun importWakeUp(code: String): ThirdPartySharePayload {
         val scriptFile = ScriptRepository(ScriptRepository.getRepoUrl())
             .ensureScript(ExtractedShareTools.GLOBAL_TOOLS_RESOURCE, ExtractedShareTools.WAKEUP_JS)
-            ?: throw IllegalStateException(L("WakeUp 适配脚本下载失败，请检查网络后重试", "Failed to download the WakeUp adapter script. Check your network and try again.")())
+            ?: throw IllegalStateException(L("WakeUp 适配脚本下载失败，请检查网络后重试", "Failed to download the WakeUp adapter script. Check your network and try again.", "WakeUp 適配指令碼下載失敗，請檢查網路後重試", "WakeUp 適配腳本下載失敗，請檢查網絡後重試", "WakeUp 対応スクリプトのダウンロードに失敗しました。ネットワークを確認して再試行してください")())
         val script = scriptFile.readText()
-        if (script.isBlank()) throw IllegalStateException(L("WakeUp 适配脚本为空", "The WakeUp adapter script is empty.")())
+        if (script.isBlank()) throw IllegalStateException(L("WakeUp 适配脚本为空", "The WakeUp adapter script is empty.", "WakeUp 適配指令碼為空", "WakeUp 適配腳本為空", "WakeUp 対応スクリプトが空です")())
         val runner = wakeUpRunner
-            ?: throw IllegalStateException(L("当前平台不支持 WakeUp 导入", "WakeUp import is not supported on this platform")())
+            ?: throw IllegalStateException(L("当前平台不支持 WakeUp 导入", "WakeUp import is not supported on this platform", "當前平臺不支援 WakeUp 匯入", "當前平台不支持 WakeUp 導入", "このプラットフォームでは WakeUp 読み込みに対応していません")())
         return runner(code, script)
     }
 
     // ── 口令清洗（与 Android 的正则逐字一致）──────────────────────────
 
     /**
-     * 从用户粘贴的一整段分享文案里抠出口令。
+     * 从用户粘贴的分享文案中抠出口令（文案常含「你的分享口令为：」等前缀）。
      *
-     * 用户粘的通常不是裸口令，而是「你的分享口令为：XXXX」这种整段话（星链甚至带
-     * 「输入：」前缀），所以两个来源各有一套兜底正则 —— 与 Android 逐字一致，别改。
+     * 两个来源各用一套兜底正则，需与 Android 保持一致。
      */
     fun extractShareKey(source: ThirdPartyShareSource, raw: String): String {
         val text = raw.trim()
@@ -233,13 +224,7 @@ object ShareCodeImport {
     /** 路径段转义（口令理论上不含 `/`，但仍按最严的来） */
     private fun encodePath(value: String): String = percentEncode(value)
 
-    /**
-     * RFC 3986 百分号编码。
-     *
-     * ⚠ 没用 `NSString.stringByAddingPercentEncodingWithAllowedCharacters`：Kotlin/Native
-     * 里 String 不直接暴露 NSString 的方法（要 `as NSString` 桥一层，多一处易错点），
-     * 这里十几个字符的活手写更稳；只保留 unreserved 集，其余按 UTF-8 字节逐个转义。
-     */
+    /** RFC 3986 百分号编码，手写实现（Kotlin/Native 用 NSString 需桥接），只保留 unreserved 集。 */
     private fun percentEncode(value: String): String {
         val hex = "0123456789ABCDEF"
         val out = StringBuilder(value.length)

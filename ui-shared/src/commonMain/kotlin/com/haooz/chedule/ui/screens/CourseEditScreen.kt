@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,22 +41,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,58 +61,60 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.haooz.chedule.data.model.Course
+import com.haooz.chedule.data.repo.CourseConflictHint
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.CourseEditStr
 import com.haooz.chedule.i18n.NoteStr
-import com.haooz.nexioui.iconbutton.IconButton
-import com.haooz.nexioui.cardexpand.CardExpandDefaults
 import com.haooz.chedule.ui.components.cardRevealLayer
 import com.haooz.chedule.ui.components.rememberCardRevealState
-import com.haooz.chedule.ui.components.text.material.Text as Text
-import com.haooz.nexioui.motion.morphClip
-import com.haooz.nexioui.motion.rememberMorphTransition
+import com.haooz.chedule.ui.components.text.material.Text
 import com.haooz.chedule.ui.utils.CourseSorting
 import com.haooz.chedule.ui.utils.LocalNativeDocumentChrome
 import com.haooz.chedule.ui.utils.NativeDocumentAction
-import com.haooz.chedule.ui.utils.PredictiveBackSettings
 import com.haooz.chedule.ui.utils.NativeDocumentEditorChrome
 import com.haooz.chedule.ui.utils.NativeDocumentEditorEffect
+import com.haooz.chedule.ui.utils.PredictiveBackSettings
 import com.haooz.chedule.ui.utils.ScreenCornerRadiiPx
 import com.haooz.chedule.ui.utils.TransitionLayerImage
 import com.haooz.chedule.ui.utils.TransitionLayerSnapshot
 import com.haooz.chedule.ui.utils.blockTouchPassThrough
 import com.haooz.chedule.ui.utils.hostVerticalBarEdge
 import com.haooz.chedule.ui.utils.isAppDarkTheme
-import com.haooz.softglass.backdrop.GlassBackdrop
-import com.haooz.softglass.backdrop.backdrops.layerBackdrop as liquidGlassLayerBackdrop
-import com.haooz.softglass.shape.ContinuousRoundedRectangle
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.delay
 import com.haooz.nexioui.button.Button
 import com.haooz.nexioui.button.ButtonDefaults
+import com.haooz.nexioui.button.FlatTextButton
 import com.haooz.nexioui.card.Card
 import com.haooz.nexioui.card.CardDefaults
+import com.haooz.nexioui.cardexpand.CardExpandDefaults
 import com.haooz.nexioui.colorpalette.ColorPalette
-import androidx.compose.material3.Icon
-import com.haooz.nexioui.scaffold.Scaffold
-import com.haooz.nexioui.smalltitle.SmallTitle
-import com.haooz.nexioui.button.FlatTextButton
 import com.haooz.nexioui.icon.NexioIcons
 import com.haooz.nexioui.icon.extended.Add
 import com.haooz.nexioui.icon.extended.ChevronBackward
 import com.haooz.nexioui.icon.extended.Delete
-import com.haooz.nexioui.topappbar.CollapsibleTopAppBar
-import com.haooz.nexioui.progressiveblurtopbar.ProgressiveBlurTopBar
-import com.haooz.nexioui.window.isTabletWidth
-import com.haooz.nexioui.topappbar.rememberSharedScrollBehavior
-import com.haooz.nexioui.topbarmaterial.rememberTopBarMaterialState
+import com.haooz.nexioui.iconbutton.IconButton
+import com.haooz.nexioui.motion.morphClip
+import com.haooz.nexioui.motion.rememberMorphTransition
 import com.haooz.nexioui.overlaydialog.OverlayDialog
+import com.haooz.nexioui.progressiveblurtopbar.ProgressiveBlurTopBar
+import com.haooz.nexioui.scaffold.Scaffold
+import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.smalltitle.SmallTitle
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.topappbar.CollapsibleTopAppBar
+import com.haooz.nexioui.topappbar.rememberSharedScrollBehavior
+import com.haooz.nexioui.topappbar.topBarContentTopPadding
+import com.haooz.nexioui.topbarmaterial.rememberTopBarMaterialState
+import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.nexioui.scrolledge.scrollEdge
+import com.haooz.softglass.backdrop.GlassBackdrop
+import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import com.haooz.softglass.shape.continuousBorder
 import com.haooz.softglass.shape.continuousClip
-import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
-import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import kotlinx.coroutines.delay
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.ui.graphics.Color as ComposeColor
+import com.haooz.softglass.backdrop.backdrops.layerBackdrop as liquidGlassLayerBackdrop
 
 // ===================== Course Grouping Helpers =====================
 
@@ -174,7 +173,7 @@ fun CourseEditScreen(
     onCourseAdded: (Course) -> Unit = { _ -> },
     onDeleteCourse: (String) -> Unit = { _ -> },
     onColorChanged: (Long) -> Unit = { _ -> },
-    getOccupiedWeeks: (dayOfWeek: Int, startSection: Int, endSection: Int, excludeIds: List<String>, startTime: String?, endTime: String?) -> Set<Int> = { _, _, _, _, _, _ -> emptySet() },
+    getConflictHints: (dayOfWeek: Int, startSection: Int, endSection: Int, weeks: Set<Int>, excludeIds: Set<String>, startTime: String?, endTime: String?) -> List<CourseConflictHint> = { _, _, _, _, _, _, _ -> emptyList() },
     liquidGlassBackdrop: com.haooz.softglass.backdrop.backdrops.LayerBackdrop? = null,
     sectionTimes: Map<Int, String> = emptyMap(),
     /** 平板右栏内嵌：不做展开/返回形变，也不拦截返回手势，直接以全尺寸静态呈现 */
@@ -185,6 +184,8 @@ fun CourseEditScreen(
     contentTopPadding: androidx.compose.ui.unit.Dp? = null,
     /** false = 先停在起点卡态，等宿主持源卡藏掉、整页快照上屏后再放行展开 */
     morphStarted: Boolean = true,
+    /** 学期总周数，传给课程编辑弹窗生成周次格子 */
+    totalWeeks: Int = 20,
 ) {
     // 弹窗默认跟随自身玻璃层；内嵌时由外层指定全屏层
     val dialogGlass: GlassBackdrop? = dialogBackdrop ?: liquidGlassBackdrop
@@ -205,8 +206,6 @@ fun CourseEditScreen(
         WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
     )
 
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
 
     val morph = rememberMorphTransition(
@@ -410,7 +409,36 @@ fun CourseEditScreen(
                         }
 
                     },
-                ) { paddingValues ->
+                ) {
+                    // 列表滚动、顶栏折叠与删除收拢会逐帧改采样像素：绘制期按帧差补录，静止即停；
+                    // 课程数据/颜色/删除态进指纹，改动补录一帧。
+                    val gridState = rememberLazyStaggeredGridState()
+                    val recordKey = remember(
+                        courses, sectionTimes, selectedColor, deletingGroupId, isDark,
+                    ) {
+                        listOf(courses, sectionTimes, selectedColor, deletingGroupId, isDark)
+                    }
+                    val mustRecord: () -> Boolean = remember(gridState, scrollBehavior) {
+                        var lastIndex = -1
+                        var lastOffset = -1
+                        var lastHeightOffset = Float.NaN
+                        var lastContentOffset = Float.NaN
+                        {
+                            val index = gridState.firstVisibleItemIndex
+                            val offset = gridState.firstVisibleItemScrollOffset
+                            val heightOffset = scrollBehavior.state.heightOffset
+                            val contentOffset = scrollBehavior.edge.scrolledPx
+                            val moved = index != lastIndex || offset != lastOffset ||
+                                heightOffset != lastHeightOffset || contentOffset != lastContentOffset
+                            lastIndex = index
+                            lastOffset = offset
+                            lastHeightOffset = heightOffset
+                            lastContentOffset = contentOffset
+                            // 收拢动画在 AnimatedVisibility 内部，读不到进度值，只能在删除窗口内持续补录；
+                            // isScrollInProgress 兜住越界回弹这类不改位移值的滚动帧。
+                            moved || gridState.isScrollInProgress || deletingGroupId != null
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -419,7 +447,11 @@ fun CourseEditScreen(
                                 if (com.haooz.chedule.ui.utils.AppMaterialSettings.isNoneTier()) {
                                     Modifier
                                 } else {
-                                    Modifier.liquidGlassLayerBackdrop(liquidGlassBackdrop!!)
+                                    Modifier.liquidGlassLayerBackdrop(
+                                        liquidGlassBackdrop!!,
+                                        recordKey = recordKey,
+                                        mustRecord = mustRecord,
+                                    )
                                 }
                             )
                     ) {
@@ -464,15 +496,11 @@ fun CourseEditScreen(
                             )
                         }
 
-                            val gridState = rememberLazyStaggeredGridState()
                             LaunchedEffect(gridState) {
                                 snapshotFlow { gridState.firstVisibleItemScrollOffset }
                                     .collect { offset ->
                                         listScrollY = offset
                                     }
-                            }
-                            val topBarHeightDp = with(density) {
-                                scrollBehavior.currentHeightPx.toDp()
                             }
                             LazyVerticalStaggeredGrid(
                                 state = gridState,
@@ -480,7 +508,7 @@ fun CourseEditScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .then(horizontalSafeInsets)
-                                    .overScrollVertical()
+                                    .scrollEdge(gridState, scrollBehavior)
                                     .scrollEndHaptic(
                                         hapticFeedbackType = HapticFeedbackType.TextHandleMove
                                     )
@@ -488,7 +516,7 @@ fun CourseEditScreen(
                                 contentPadding = PaddingValues(
                                     start = tabletHorizontalPadding,
                                     top = contentTopPadding
-                                        ?: (paddingValues.calculateTopPadding() + topBarHeightDp - 74.dp),
+                                        ?: topBarContentTopPadding(scrollBehavior),
                                     end = tabletHorizontalPadding,
                                     bottom = 120.dp
                                 ),
@@ -810,10 +838,11 @@ fun CourseEditScreen(
                         onConfirm = { newCourse ->
                             pendingAddCourse = newCourse
                         },
-                        getOccupiedWeeks = { dow, ss, es, excludeIds, startTime, endTime ->
-                            getOccupiedWeeks(dow, ss, es, excludeIds, startTime, endTime)
+                        getConflictHints = { dow, ss, es, weeks, excludeIds, startTime, endTime ->
+                            getConflictHints(dow, ss, es, weeks, excludeIds, startTime, endTime)
                         },
-                        sectionTimes = sectionTimes
+                        sectionTimes = sectionTimes,
+                        totalWeeks = totalWeeks,
                     )
 
                     AddEditCourseBottomSheet(
@@ -841,8 +870,7 @@ fun CourseEditScreen(
                                         isCustomTime = updatedCourse.isCustomTime,
                                         customStartTime = updatedCourse.customStartTime,
                                         customEndTime = updatedCourse.customEndTime,
-                                        // ⚠ 逐字段 copy：新加的可编辑字段都要在这里补一行，
-                                        //   漏了就是「表单里能填、点确定后没保存」
+                                        // 逐字段 copy：新增可编辑字段须在此补一行，否则表单可填但不保存。
                                         note = updatedCourse.note,
                                         // 备注文本变了 = 重设「全部周」备注，这条记录自己的
                                         // 单周覆盖跟着清掉；没改就原样保留
@@ -858,10 +886,11 @@ fun CourseEditScreen(
                             showEditCourseSheet = false
                             editingGroup = null
                         },
-                        getOccupiedWeeks = { dow, ss, es, excludeIds, startTime, endTime ->
-                            getOccupiedWeeks(dow, ss, es, excludeIds, startTime, endTime)
+                        getConflictHints = { dow, ss, es, weeks, excludeIds, startTime, endTime ->
+                            getConflictHints(dow, ss, es, weeks, excludeIds, startTime, endTime)
                         },
-                        sectionTimes = sectionTimes
+                        sectionTimes = sectionTimes,
+                        totalWeeks = totalWeeks,
                     )
                 }
             }

@@ -42,20 +42,15 @@ import com.haooz.softglass.shape.continuousClip
 import com.haooz.nexioui.theme.NexioTheme
 
 /**
- * 周次选择网格。
+ * 周次选择网格：单击切换该周；长按震动后拖动，把起止周之间的连续周次并入已选集合。
+ * 任意周可选，冲突由表单文字提示。
  *
- * - 单击：切换该周
- * - **长按震动后**再滑动：从起点周拖到终点周，把二者之间的连续周次**并入**已选集合；
- *   例如先滑 1→8，再滑 10→14，结果为 1~8 且 10~14（已占用周自动跳过）
- *
- * 滑选始终追加、不会反选：起点周即使已选中，拖完该区间仍保持选中。
- * 取消某周请用单击。
+ * 滑选始终追加不反选，取消请单击。
  */
 @Composable
 fun WeekRangeSelectGrid(
     totalWeeks: Int,
     selectedWeeks: Set<Int>,
-    occupiedWeeks: Set<Int>,
     enabled: Boolean,
     isDark: Boolean,
     columns: Int = 6,
@@ -72,8 +67,7 @@ fun WeekRangeSelectGrid(
     val primaryColor = NexioTheme.colorScheme.primary
     val outlineColor = NexioTheme.colorScheme.outline
     val onSurfaceSummaryColor = NexioTheme.colorScheme.onSurfaceVariantSummary
-    val occupiedColor = if (isDark) Color(0xFF4A4A4A) else Color(0xFFF0F0F0)
-    val defaultCardColor = if (isDark) Color(0xFF363636) else Color(0xFFF2F2F2)
+    val defaultCardColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
 
     val cellBounds = remember(totalWeeks) { arrayOfNulls<Rect>(totalWeeks) }
     var gridWidth by remember { mutableStateOf(0) }
@@ -81,7 +75,6 @@ fun WeekRangeSelectGrid(
     // pointerInput 只以 enabled/totalWeeks/columns 为 key，手势协程不会随选中集重启。
     // 直接捕获 selectedWeeks 会拿到旧快照：第二次滑选会用空集并集，把上一段冲掉。
     val selectedWeeksState = rememberUpdatedState(selectedWeeks)
-    val occupiedWeeksState = rememberUpdatedState(occupiedWeeks)
     val onToggleWeekState = rememberUpdatedState(onToggleWeek)
     val onReplaceWeeksState = rememberUpdatedState(onReplaceWeeks)
 
@@ -108,7 +101,8 @@ fun WeekRangeSelectGrid(
     fun rangeSelection(anchor: Int, target: Int): Set<Int> {
         val lo = min(anchor, target)
         val hi = max(anchor, target)
-        return (lo..hi).filter { it !in occupiedWeeksState.value }.toSet()
+        // 任意周都可选：允许课程冲突，重叠由表单文字提示
+        return (lo..hi).toSet()
     }
 
     Column(
@@ -119,9 +113,9 @@ fun WeekRangeSelectGrid(
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    // 落到空格子或已占用周：等抬手，不消费（原来就在这里干等）
+                    // 只有落在格子外才等抬手不消费；格子内一律可选
                     val hitWeek = weekAt(down.position)
-                    if (hitWeek == null || hitWeek in occupiedWeeksState.value) {
+                    if (hitWeek == null) {
                         do {
                             val event = awaitPointerEvent()
                         } while (event.changes.any { it.pressed })
@@ -129,8 +123,7 @@ fun WeekRangeSelectGrid(
                     }
                     val downWeek: Int = hitWeek
 
-                    // 阶段一：等长按。**这段不消费任何事件** —— 手指一滑父级滚动立刻接管，
-                    // 于是「上滑滚页面」和「滑选周次」不会再抢同一个手势。
+                    // 阶段一：等长按且不消费事件，让上滑滚页面与滑选周次不抢同一手势。
                     var longPressed = false
                     val upOrCancel = try {
                         withTimeout(viewConfiguration.longPressTimeoutMillis) {
@@ -146,8 +139,7 @@ fun WeekRangeSelectGrid(
                         return@awaitEachGesture
                     }
 
-                    // 阶段二：长按成立 → 震一下，从这里开始接管事件（滚动被锁住）。
-                    // 每次新手势现读已选集合，保证多段滑选是累加而不是被旧快照覆盖。
+                    // 阶段二：长按成立后震动并接管事件，现读已选集合以保证多段滑选累加。
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     val dragBase = selectedWeeksState.value
                     var currentWeek = downWeek
@@ -186,13 +178,11 @@ fun WeekRangeSelectGrid(
                         WeekRangeCell(
                             weekNum = weekNum,
                             isSelected = weekNum in selectedWeeks,
-                            isOccupied = weekNum in occupiedWeeks,
                             enabled = enabled,
                             isDark = isDark,
                             primaryColor = primaryColor,
                             outlineColor = outlineColor,
                             onSurfaceSummaryColor = onSurfaceSummaryColor,
-                            occupiedColor = occupiedColor,
                             defaultCardColor = defaultCardColor,
                             onBounds = { cellBounds[weekNum - 1] = it }
                         )
@@ -209,26 +199,22 @@ fun WeekRangeSelectGrid(
 private fun RowScope.WeekRangeCell(
     weekNum: Int,
     isSelected: Boolean,
-    isOccupied: Boolean,
     enabled: Boolean,
     isDark: Boolean,
     primaryColor: Color,
     outlineColor: Color,
     onSurfaceSummaryColor: Color,
-    occupiedColor: Color,
     defaultCardColor: Color,
     onBounds: (Rect) -> Unit,
 ) {
     val bgColor = when {
         !enabled -> defaultCardColor
         isSelected -> primaryColor
-        isOccupied -> occupiedColor
         else -> defaultCardColor
     }
     val textColor = when {
         !enabled -> if (isDark) Color(0xFF606060) else outlineColor
         isSelected -> Color.White
-        isOccupied -> if (isDark) Color(0xFF606060) else outlineColor
         else -> onSurfaceSummaryColor
     }
     Box(

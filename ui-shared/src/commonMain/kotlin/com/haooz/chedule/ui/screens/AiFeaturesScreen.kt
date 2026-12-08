@@ -27,9 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.haooz.chedule.data.ai.AiByokConfig
@@ -42,9 +41,11 @@ import com.haooz.chedule.data.platform.HttpTimeouts
 import com.haooz.chedule.data.platform.createHttpService
 import com.haooz.chedule.i18n.AiStr
 import com.haooz.chedule.i18n.McpStr
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.chedule.i18n.L
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.nexioui.cardexpand.CardExpand
 import com.haooz.nexioui.progressbar.ProgressBar
+import com.haooz.chedule.ui.components.SettingInputRow
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text as Text
 import com.haooz.chedule.ui.utils.isAppDarkTheme
@@ -56,7 +57,6 @@ import com.haooz.nexioui.dropdown.DropdownDefaults
 import com.haooz.nexioui.dropdown.DropdownEntry
 import com.haooz.nexioui.dropdown.DropdownItem
 import androidx.compose.material3.Icon
-import com.haooz.nexioui.nativetextfield.NativeTextField
 import com.haooz.nexioui.scaffold.Scaffold
 import com.haooz.nexioui.smalltitle.SmallTitle
 import com.haooz.nexioui.button.FlatTextButton
@@ -67,17 +67,12 @@ import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 /**
- * 「AI 功能」页：免费额度 + 自己的服务商（BYOK）+ 各功能入口。
- *
- * 额度来自服务端 `/api/ai/capabilities`（按本机 device_id 计）；BYOK 只改本机配置，
- * 开启后通知精简与教务导入都直连用户填的服务商，不再占用免费额度。
- *
- * 版式约定：卡片内部一律自己控 padding（`insideMargin = 0`），
- * 卡片之间统一用 [SECTION_GAP]；卡片内输入行用无边框的 [InlineInputRow]。
+ * 「AI 功能」页：免费额度 + 自带服务商（BYOK）+ 功能入口。额度来自 `/api/ai/capabilities`（按 device_id 计）；BYOK 只改本机配置，开启后通知精简与教务导入直连用户服务商，不占免费额度。
+ * 版式：卡片内部自控 padding（`insideMargin = 0`），卡片间用 [SECTION_GAP]，输入行用 [SettingInputRow]。
  */
 @Composable
 fun AiFeaturesScreen(
@@ -167,7 +162,7 @@ fun AiFeaturesScreen(
         scope.launch {
             testState = if (isFreeProvider) {
                 val outcome = runCatching { AiClient(http).capabilities() }
-                    .getOrElse { AiResult.Error(it.message ?: it::class.simpleName ?: "未知错误") }
+                    .getOrElse { AiResult.Error(it.message ?: it::class.simpleName ?: L("未知错误", "Unknown error", "未知錯誤", "未知錯誤", "不明なエラー")()) }
                 when (outcome) {
                     is AiResult.Ok -> if (outcome.value.enabled) {
                         AiTestState.Ok(elapsedMs = null)
@@ -178,7 +173,7 @@ fun AiFeaturesScreen(
                 }
             } else {
                 val outcome = runCatching { AiClient(http).testByokConnection() }
-                    .getOrElse { AiResult.Error(it.message ?: it::class.simpleName ?: "未知错误") }
+                    .getOrElse { AiResult.Error(it.message ?: it::class.simpleName ?: L("未知错误", "Unknown error", "未知錯誤", "未知錯誤", "不明なエラー")()) }
                 when (outcome) {
                     is AiResult.Ok -> AiTestState.Ok(elapsedMs = outcome.value)
                     is AiResult.Error -> AiTestState.Failed(outcome.message)
@@ -188,16 +183,17 @@ fun AiFeaturesScreen(
     }
 
     Scaffold(topBar = {}) { paddingValues ->
+        val contentScroll = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(contentScroll, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
                     scrollBehavior?.let { Modifier.nestedScroll(it.nestedScrollConnection) } ?: Modifier,
                 )
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(contentScroll)
                 .padding(
                     start = horizontalPadding,
                     end = horizontalPadding,
@@ -282,7 +278,7 @@ fun AiFeaturesScreen(
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // 服务商：默认「每日免费 AI」，其余为预设 + 自定义
-                    OverlayDropdownMenu(
+                    OptionDropdownMenu(
                         title = AiStr.providerLabel(),
                         entry = DropdownEntry(
                             items = AiProviders.presets.map { preset ->
@@ -340,7 +336,7 @@ fun AiFeaturesScreen(
                             // 自定义 / 预设两段都走展开动画：从预设切到自定义时接口地址不会突然出现
                             CardExpand(visible = isCustomProvider) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    InlineInputRow(
+                                    SettingInputRow(
                                         label = AiStr.byokBaseUrl(),
                                         value = baseUrl,
                                         onValueChange = {
@@ -349,7 +345,7 @@ fun AiFeaturesScreen(
                                         },
                                         hint = AiStr.byokBaseUrlHint(),
                                     )
-                                    InlineInputRow(
+                                    SettingInputRow(
                                         label = AiStr.byokModel(),
                                         value = model,
                                         onValueChange = {
@@ -357,13 +353,14 @@ fun AiFeaturesScreen(
                                             persistByok(modelName = it)
                                         },
                                         hint = AiStr.byokModelHint(),
+                                        keyboardType = KeyboardType.Text,
                                     )
                                 }
                             }
                             CardExpand(visible = !isCustomProvider) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     // 预设服务商：模型也给下拉，避免用户记模型名
-                                    OverlayDropdownMenu(
+                                    OptionDropdownMenu(
                                         title = AiStr.byokModel(),
                                         entry = DropdownEntry(
                                             items = providerPreset.models.map { name ->
@@ -392,7 +389,7 @@ fun AiFeaturesScreen(
                                         dropdownColors = dropdownColors,
                                     )
                                     CardExpand(visible = modelCustom) {
-                                        InlineInputRow(
+                                        SettingInputRow(
                                             label = AiStr.byokModel(),
                                             value = model,
                                             onValueChange = {
@@ -400,12 +397,13 @@ fun AiFeaturesScreen(
                                                 persistByok(modelName = it)
                                             },
                                             hint = AiStr.byokModelHint(),
+                                            keyboardType = KeyboardType.Text,
                                         )
                                     }
                                 }
                             }
 
-                            InlineInputRow(
+                            SettingInputRow(
                                 label = AiStr.byokApiKey(),
                                 value = apiKey,
                                 onValueChange = {
@@ -413,6 +411,7 @@ fun AiFeaturesScreen(
                                     persistByok(key = it)
                                 },
                                 hint = AiStr.byokApiKeyHint(),
+                                masked = true,
                             )
 
                             Text(
@@ -493,47 +492,6 @@ private sealed interface AiTestState {
     /** [elapsedMs] 为 null 表示免费额度（没有直连供应商） */
     data class Ok(val elapsedMs: Long?) : AiTestState
     data class Failed(val message: String) : AiTestState
-}
-
-/**
- * 行内输入：左边标签、右边无边框输入区（与「添加课程」弹窗同一种写法）。
- * 不用带底框的 TextField，避免卡片里再套一层卡片。
- */
-@Composable
-private fun InlineInputRow(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    hint: String,
-) {
-    val theme = NexioTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Medium,
-            color = theme.onSurface,
-        )
-        NativeTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 16.dp),
-            hint = hint,
-            singleLine = true,
-            textAlign = TextAlign.End,
-            textStyle = TextStyle(
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-        )
-    }
 }
 
 @Composable

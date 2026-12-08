@@ -32,6 +32,7 @@ import com.haooz.chedule.data.platform.FileAppFile
 import com.haooz.chedule.data.storage.AppStorage
 import com.haooz.chedule.data.storage.CourseStorage
 import com.haooz.chedule.data.storage.DesktopSqlStorage
+import com.haooz.chedule.data.WallpaperStore
 import com.haooz.chedule.i18n.DesktopStr
 import com.haooz.chedule.ui.activities.AppreciateAuthorScreen
 import com.haooz.chedule.ui.activities.ChangelogScreen
@@ -44,12 +45,11 @@ import com.haooz.chedule.ui.activities.WidgetIntroScreen
 import com.haooz.chedule.ui.components.DocumentPageScaffold
 import com.haooz.chedule.ui.components.text.miuix.Text as Text
 import com.haooz.chedule.ui.screens.AddCourseDialog
-import com.haooz.chedule.ui.screens.CourseDetailScreen
 import com.haooz.chedule.ui.screens.CourseEditScreen
 import com.haooz.chedule.ui.activities.eduimport.SchoolSelectionScreen
 import com.haooz.chedule.ui.theme.CourseScheduleTheme
 import com.haooz.chedule.ui.utils.AppMaterialSettings
-import com.haooz.chedule.ui.utils.ScreenCornerRadiiPx
+import com.haooz.chedule.ui.utils.rememberScreenCornerRadiiPx
 import com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop
 import java.io.File
 import com.haooz.nexioui.button.Button
@@ -71,8 +71,6 @@ fun main() {
     DesktopSqlStorage.init(dataDir)
     AppStorage.init { name -> DesktopSqlStorage.store(name) }
     CourseStorage.install { DesktopSqlStorage.courseRows() }
-    // 桌面从第一天就是 nexio.db：没有 blob 存量可搬，直接记为已迁移
-    runCatching { DesktopSqlStorage.courseRows().markFullyMigrated() }
     // 语言镜像尽早就位：core 数据类的显示变体（DisplayLang）依赖它；与 CourseScheduleApp 里的恢复同值
     com.haooz.chedule.i18n.AppLanguage.init(com.haooz.chedule.i18n.LanguageStore.load())
 
@@ -92,6 +90,17 @@ fun main() {
     // 4. 材质档位：与 Android（NexioApplication）同步从 app_preferences 载入；不调则玻璃/模糊材质停在默认档，桌面验证材质效果失真
     AppMaterialSettings.load()
 
+    // 5. Rust 像素算子：金字塔与壁纸测光（与 Android / iOS / 鸿蒙同一份 crate）
+    if (DesktopNative.available) {
+        com.haooz.softglass.glass.SoftGlassBackdropAccelerator.pyramidBuilder =
+            { pixels, width, height, levelCount, blurRadius ->
+                DesktopNative.buildPyramid(pixels, width, height, levelCount, blurRadius)
+            }
+        WallpaperStore.lightnessSampler = { image -> DesktopNative.measureLightness(image) }
+    } else {
+        System.err.println("libnexio_native 未加载：柔光玻璃金字塔将回退 Kotlin 实现")
+    }
+
     application {
         Window(
             onCloseRequest = ::exitApplication,
@@ -107,7 +116,7 @@ fun main() {
 
 /**
  * 页面栈（极简：首页 + 若干详情页，够当前验证阶段用）。
- * ⚠ 与 `:ui-shared` 的 `AppRoute` 是两份路由知识：本壳未包 AppRoute，因 SchoolSelection（桌面无 WebView 导入，直接暴露选校页）与 AddCourse（弹窗演示）本就无对应路由，且路由→内容映射带着 Android 触点搬不动。代价：Android 侧增改路由时这里不告警，每迁一批页面记得补入口，正式路由替换后本注释删除。
+ * 桌面壳与 `:ui-shared` 的 `AppRoute` 各持一份路由知识：SchoolSelection / AddCourse 无对应路由，映射又带 Android 触点。新增路由时需同步补入口，正式路由接入后删除本注释。
  */
 private enum class DesktopPage {
     Home,
@@ -121,7 +130,6 @@ private enum class DesktopPage {
     AddCourse,
     WidgetIntro,
     WebDavSettings,
-    CourseDetail,
     CourseEdit;
 
     fun displayTitle(): String = when (this) {
@@ -136,7 +144,6 @@ private enum class DesktopPage {
         AddCourse -> com.haooz.chedule.i18n.DesktopStr.addCourse()
         WidgetIntro -> com.haooz.chedule.i18n.DesktopStr.widgetIntro()
         WebDavSettings -> com.haooz.chedule.i18n.DesktopStr.webDavSettings()
-        CourseDetail -> com.haooz.chedule.i18n.DesktopStr.courseDetail()
         CourseEdit -> com.haooz.chedule.i18n.DesktopStr.courseEdit()
     }
 }
@@ -200,23 +207,6 @@ private fun DesktopShell() {
                             scrollBehavior = scrollBehavior,
                             onRequestWidgetRefresh = { },
                         )
-                        // 课程详情页（morph 转场页，自带全屏 Box 脚手架）；快照为 null 时只渲染内容层，空课程列表即空列表页。
-                        DesktopPage.CourseDetail -> CourseDetailScreen(
-                            courses = emptyList(),
-                            cardLeft = 0f,
-                            cardTop = 0f,
-                            cardWidth = 480f,
-                            cardHeight = 120f,
-                            screenWidth = 1200f,
-                            screenHeight = 800f,
-                            screenCornerRadius = ScreenCornerRadiiPx.uniform(20f),
-                            cardSnapshot = null,
-                            sectionTimes = emptyMap(),
-                            classStartTime = "2026/3/2",
-                            teachingWeekReorganizations = emptyList(),
-                            onBackStart = { },
-                            onBack = { page = DesktopPage.Home },
-                        )
                         // 课程编辑页（同为 morph 转场页）；liquidGlassBackdrop 必须非空（页内 `!!`），桌面端自建采样层。
                         DesktopPage.CourseEdit -> CourseEditScreen(
                             courses = emptyList(),
@@ -226,7 +216,7 @@ private fun DesktopShell() {
                             cardHeight = 120f,
                             screenWidth = 1200f,
                             screenHeight = 800f,
-                            screenCornerRadius = ScreenCornerRadiiPx.uniform(20f),
+                            screenCornerRadius = rememberScreenCornerRadiiPx(),
                             cardSnapshot = null,
                             onBackStart = { },
                             onBack = { page = DesktopPage.Home },

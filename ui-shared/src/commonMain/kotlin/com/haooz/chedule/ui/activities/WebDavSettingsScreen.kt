@@ -63,7 +63,7 @@ import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 
 /**
@@ -136,9 +136,7 @@ fun WebDavSettingsScreen(
     }
 
     val lastSyncTimeMs = webDavManager.lastSyncTime
-    // 2026-10-11：原实现是**全限定名**的 java.text.SimpleDateFormat + java.util.Date ——
-    // checkKmpPurity 的 `import java.*` 规则抓不到这种写法，于是这行在 commonMain 里
-    // 一路绿灯（android/jvm 目标都能编过），真编 iOS 时才炸。换 :core 的手写格式化。
+    // 用 :core 的手写格式化：全限定名 java.text.SimpleDateFormat + java.util.Date 会被 checkKmpPurity 的 `import java.*` 规则漏掉，iOS 编译才报错。
     val lastSyncText = remember(lastSyncTimeMs, AppLanguage.resolved) {
         if (lastSyncTimeMs > 0L) {
             MiscStr.lastOperationN(localDateTimeAt(lastSyncTimeMs).formatDateTimeMinute())
@@ -279,7 +277,7 @@ fun WebDavSettingsScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
-                    .overScrollVertical()
+                    .scrollEdge(listState, scrollBehavior)
                     .scrollEndHaptic(
                         hapticFeedbackType = HapticFeedbackType.TextHandleMove
                     )

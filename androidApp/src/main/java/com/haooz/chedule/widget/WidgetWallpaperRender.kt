@@ -16,23 +16,21 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.asImageBitmap
 import com.haooz.chedule.R
+import com.haooz.chedule.data.NativePixels
 import com.haooz.chedule.data.WallpaperStore
 import com.haooz.chedule.data.WidgetWallpaperStore
 import com.haooz.chedule.data.appearance.ThemeMode
 import com.haooz.chedule.data.calculateWidgetCropRect
 import com.haooz.chedule.data.platform.AppFiles
+import com.haooz.chedule.data.platform.NexioLog
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
  * 小部件壁纸落到 RemoteViews 上。
  *
- * 为什么是「先烘焙成位图」：RemoteViews 没法给 View 设任意 Drawable，
- * 也不支持裁剪到圆角。所以取景（fit + 缩放 + 平移）和圆角都在这里画进一张图，
- * 再让布局里垫底的 ImageView 铺满。
- *
- * ⚠ 位图走 Binder，整包预算 1MB：像素数必须封顶（[MAX_PIXELS]），
- * 超了会抛 TransactionTooLargeException，表现为组件变白/不刷新。
+ * 先烘焙成位图：RemoteViews 无法给 View 设任意 Drawable，也不支持裁剪圆角，故取景（fit + 缩放 + 平移）与圆角都画进一张图，
+ * 再让布局里垫底的 ImageView 铺满。位图走 Binder（整包预算 1MB），像素数须封顶 [MAX_PIXELS]，否则抛 TransactionTooLargeException。
  */
 object WidgetWallpaperRender {
 
@@ -246,13 +244,10 @@ object WidgetWallpaperRender {
     }
 
     /**
-     * 铺壁纸；没有壁纸则隐藏垫底 ImageView 并恢复原来的圆角底色。
+     * 铺壁纸；无壁纸则隐藏垫底 ImageView 并恢复圆角底色。卡片不做磨砂烘焙：底色是静态半透明 drawable（见 [cardBackgroundRes]），位置尺寸全交给布局。
      *
-     * 卡片不做任何磨砂烘焙：卡片底色是静态半透明 drawable（见 [cardBackgroundRes]），
-     * 位置与尺寸全交给布局。少一层「按几何裁图」，就没有位图和视图各缩放一次的机会。
-     *
-     * @param imageId 布局里垫底的 ImageView（必须在容器之前、且铺满整块）
-     * @param containerId 承载内容的容器，有壁纸时它的底色要让开
+     * @param imageId 布局里垫底的 ImageView（须在容器之前且铺满整块）
+     * @param containerId 承载内容的容器，有壁纸时底色要让开
      * @param normalBackgroundRes 无壁纸时容器用的圆角底色（各组件自己的）
      */
     fun apply(
@@ -400,48 +395,11 @@ object WidgetWallpaperRender {
         return output
     }
 
-    /** 就地做两遍可分离盒式模糊（近似高斯），避免马赛克感。 */
+    /** 就地做两遍可分离盒式模糊（近似高斯），避免马赛克感。Rust 直接模糊位图内存，省掉整图往返拷贝。 */
     private fun blurInPlace(bitmap: Bitmap, radius: Int) {
         if (radius < 2 || bitmap.width <= 0 || bitmap.height <= 0) return
-        val w = bitmap.width
-        val h = bitmap.height
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        repeat(2) {
-            boxBlurPass(pixels, w, h, radius, horizontal = true)
-            boxBlurPass(pixels, w, h, radius, horizontal = false)
-        }
-        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
-    }
-
-    /** 一维滑动窗口盒式模糊；alpha 统一补 255（壁纸本身不透明）。 */
-    private fun boxBlurPass(pixels: IntArray, w: Int, h: Int, radius: Int, horizontal: Boolean) {
-        val length = if (horizontal) w else h
-        val lines = if (horizontal) h else w
-        val div = radius * 2 + 1
-        val line = IntArray(length)
-        for (i in 0 until lines) {
-            for (j in 0 until length) {
-                line[j] = if (horizontal) pixels[i * w + j] else pixels[j * w + i]
-            }
-            var r = 0
-            var g = 0
-            var b = 0
-            for (k in -radius..radius) {
-                val c = line[k.coerceIn(0, length - 1)]
-                r += (c shr 16) and 0xFF
-                g += (c shr 8) and 0xFF
-                b += c and 0xFF
-            }
-            for (j in 0 until length) {
-                val out = (0xFF shl 24) or ((r / div) shl 16) or ((g / div) shl 8) or (b / div)
-                if (horizontal) pixels[i * w + j] = out else pixels[j * w + i] = out
-                val remove = line[(j - radius).coerceIn(0, length - 1)]
-                val add = line[(j + radius + 1).coerceIn(0, length - 1)]
-                r += ((add shr 16) and 0xFF) - ((remove shr 16) and 0xFF)
-                g += ((add shr 8) and 0xFF) - ((remove shr 8) and 0xFF)
-                b += (add and 0xFF) - (remove and 0xFF)
-            }
+        if (!NativePixels.blur(bitmap, radius)) {
+            NexioLog.e("WidgetWallpaper", "libnexio_native 模糊失败，壁纸保持原样")
         }
     }
 

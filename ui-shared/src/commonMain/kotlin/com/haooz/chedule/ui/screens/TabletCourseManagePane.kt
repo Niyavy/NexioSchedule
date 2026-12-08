@@ -70,6 +70,7 @@ fun TabletCourseManagePane(
 ) {
     val courses by viewModel.courses.collectAsState()
     val sectionTimes by settingsViewModel.sectionTimes.collectAsState()
+    val totalWeeks by viewModel.totalWeeks.collectAsState()
 
     // 选中课程名：默认第一门；被删掉后回落到第一门
     // 用中文拼音排序，与左栏卡片顺序保持一致（否则左栏看到的顺序和右栏切换顺序对不上）
@@ -235,14 +236,9 @@ fun TabletCourseManagePane(
                             onCourseUpdated = { viewModel.updateCourse(it) },
                             onCourseAdded = { viewModel.addCourse(it) },
                             onDeleteCourse = { viewModel.deleteCourse(it) },
-                            getOccupiedWeeks = { day, start, end, exclude, startTime, endTime ->
-                                viewModel.getOccupiedWeeks(
-                                    dayOfWeek = day,
-                                    startSection = start,
-                                    endSection = end,
-                                    excludeIds = exclude.toSet(),
-                                    startTime = startTime,
-                                    endTime = endTime,
+                            getConflictHints = { day, start, end, weeks, exclude, startTime, endTime ->
+                                viewModel.getConflictHints(
+                                    day, start, end, weeks, exclude.toSet(), startTime, endTime
                                 )
                             },
                             liquidGlassBackdrop = editorBackdrop,
@@ -252,6 +248,7 @@ fun TabletCourseManagePane(
                             dialogBackdrop = liquidGlassBackdrop,
                             // 右栏内容顶距与左栏 chromeTop 对齐（状态栏 + 52 + 24）
                             contentTopPadding = chromeTop,
+                            totalWeeks = totalWeeks,
                         )
                     }
                 }
@@ -270,7 +267,7 @@ fun TabletCourseManagePane(
         // 长按菜单：编辑 / 删除。菜单与左栏同为分栏根节点的子节点，
         // 位置由卡片 root 坐标减去分栏根坐标得到，与手机端一致；
         // 玻璃采样左栏内容层（兄弟节点，不含菜单自身）。
-        // 注意不能包在 if 里：否则关闭时组件被移除，退场动画不会播放。
+        // 不包在 if 内：包住会在关闭时移除组件，退场动画不播放。
         if (menuVisible) {
             // 点击空白关闭
             Box(

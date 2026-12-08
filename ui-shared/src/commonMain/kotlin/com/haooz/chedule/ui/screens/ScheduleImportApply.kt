@@ -31,6 +31,19 @@ import kotlinx.datetime.isoDayNumber
 //  导入结果**落库**：把解析好的课表 Map / 第三方 payload 写进新建课表
 // ════════════════════════════════════════════════════════════════════════
 
+/**
+ * 读拾光格式导入自带的「上午/下午/晚上」节数（`times.period_sections`）。
+ *
+ * 拾光只给扁平节次表，解析层按真实时间间隔切开后把每段节数放在这里；
+ * 老分享包没有这个键 → 返回 null，调用方回退到 settings 的旧字段。
+ */
+private fun parseImportedPeriodSections(times: Map<String, Any>?): List<Int>? {
+    val raw = times?.get("period_sections") as? Map<*, *> ?: return null
+    val sections = listOf("morning", "afternoon", "evening")
+        .map { key -> (raw[key] as? Number)?.toInt() ?: 0 }
+    return sections.takeIf { values -> values.any { it > 0 } }
+}
+
 fun applyScheduleData(
     viewModel: CourseViewModel,
     scheduleViewModel: ScheduleViewModel,
@@ -38,9 +51,8 @@ fun applyScheduleData(
     scheduleName: String,
     data: Map<String, Any>,
     /**
-     * 撞名时是否允许覆盖。false（默认）保留了「只新建、绝不改旧表」的老语义；
-     * 用户在确认弹窗里明确点了「覆盖导入」才传 true —— 口令同步同一张表必然会撞名，
-     * 以前这里直接失败，课程一条都进不来。
+     * 撞名时是否覆盖。false（默认）只新建、不改旧表；
+     * 用户在确认弹窗点「覆盖导入」才传 true —— 口令同步同一张表必然撞名，不覆盖会导致课程全部无法导入。
      */
     overwriteExisting: Boolean = false,
 ): Pair<Boolean, String> {
@@ -301,9 +313,16 @@ fun applyScheduleData(
             // 没有任何外部引用指向这些 id，重排是安全的。
             ?.mapIndexed { index, routine -> routine.copy(id = (index + 1).toLong()) }
             ?: emptyList()
-        val importedMorningSections = (settings?.get("morning_sections") as? Number)?.toInt()
-        val importedAfternoonSections = (settings?.get("afternoon_sections") as? Number)?.toInt()
-        val importedEveningSections = (settings?.get("evening_sections") as? Number)?.toInt()
+        // 拾光格式按真实作息切出的「上午/下午/晚上」节数（times.period_sections）。
+        // 它必须优先于 settings 里的同名键：source 端的骨架只能由时间表推出来，
+        // 而 settings 里那几个键是本地分享包的字段，两者语义不同。
+        val importedPeriodSections = parseImportedPeriodSections(times)
+        val importedMorningSections =
+            importedPeriodSections?.getOrNull(0) ?: (settings?.get("morning_sections") as? Number)?.toInt()
+        val importedAfternoonSections =
+            importedPeriodSections?.getOrNull(1) ?: (settings?.get("afternoon_sections") as? Number)?.toInt()
+        val importedEveningSections =
+            importedPeriodSections?.getOrNull(2) ?: (settings?.get("evening_sections") as? Number)?.toInt()
         val importedClassDuration = (settings?.get("class_duration") as? Number)?.toInt()?.takeIf { it > 0 }
         val importedBreakDuration = (settings?.get("break_duration") as? Number)?.toInt()?.takeIf { it > 0 }
 
@@ -358,11 +377,7 @@ fun applyScheduleData(
                 }.getOrNull()?.let { HolidayManager.restoreBackupDataFor(scheduleName, it) }
             }
 
-            // ⚠ 顺序与条件都是有意的：setCurrentWeek 在「周数与当前不同」时会重算并写回
-            // 开学日（那是给「手动选周」设计的 rebase）。导入时两者几乎必然不等 —— 源设备
-            // 导出时的周次 ≠ 接收方按今天算出的周次 —— 所以它会把刚写进去的开学日改掉，
-            // 表现为整张课表日期整体偏移。current_week 本来就能由日期推出，故只在备份
-            // 没有带开学日时才拿它兜底。
+            // 导入须先写开学日、再仅在缺开学日时按 current_week 兜底：setCurrentWeek 在周数变化时重算开学日，会覆盖刚写入的值导致日期整体偏移。
             val importedClassStartTime = settings["class_start_time"] as? String
             // ICS 没有开学日字段（IcsCodec 给的 settings 是空 map），上面反推出的周一原本
             // 只用于算周次。不落库的话新表会落到「今天」，第 N 周的课全挤到今天附近 ——

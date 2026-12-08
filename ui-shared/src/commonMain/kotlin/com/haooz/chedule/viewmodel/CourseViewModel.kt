@@ -2,12 +2,18 @@ package com.haooz.chedule.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.haooz.chedule.data.holiday.HolidayManager
+import com.haooz.chedule.data.holiday.TeachingWeekReorganizationRule
+import com.haooz.chedule.data.model.AgendaItem
 import com.haooz.chedule.data.model.Course
 import com.haooz.chedule.data.model.TeachingWeekReorganization
+import com.haooz.chedule.data.platform.AgendaCalendarBridge
 import com.haooz.chedule.data.platform.ScheduleEffects
 import com.haooz.chedule.data.platform.ioDispatcher
 import com.haooz.chedule.data.platform.randomUuidV4
 import com.haooz.chedule.data.platform.synchronizedOn
+import com.haooz.chedule.data.repo.AgendaRepository
+import com.haooz.chedule.data.repo.CourseConflictHint
 import com.haooz.chedule.data.repo.CourseRepository
 import com.haooz.chedule.data.util.formatSlashDate
 import com.haooz.chedule.data.util.minusDays
@@ -22,9 +28,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 
 /**
- * ⚠ 原继承 `AndroidViewModel(application)` 只为拿 `Context` 调提醒/小组件/手表，现三者全走 `:core` 的 [ScheduleEffects] 出口（由 `NexioApplication` 注入 `AndroidScheduleEffects`），不再需要 Application。
- *
- * 保持无参构造：调用点几乎都用 AndroidX `viewModel()`（默认工厂只认无参），改成带参就得给每个调用点写自定义 Factory。
+ * 无参构造以适配 AndroidX `viewModel()` 默认工厂；提醒/小组件/手表能力走 `:core` 的 [ScheduleEffects] 出口，不再持有 Application。
  */
 class CourseViewModel : ViewModel() {
 
@@ -35,6 +39,12 @@ class CourseViewModel : ViewModel() {
 
     private val _courses = MutableStateFlow<List<Course>>(emptyList())
     val courses: StateFlow<List<Course>> = _courses.asStateFlow()
+
+    // 教学周重组规则在 IO 读好再发出去，避免根组合/课表页在主线程重复查库
+    private val _teachingWeekReorganizations =
+        MutableStateFlow(loadedTeachingWeekReorganizations)
+    val teachingWeekReorganizations: StateFlow<List<TeachingWeekReorganizationRule>> =
+        _teachingWeekReorganizations.asStateFlow()
 
     // 每次重新加载数据时递增，用于强制 UI 重组
     private val _dataVersion = MutableStateFlow(0)
@@ -74,6 +84,23 @@ class CourseViewModel : ViewModel() {
     private val _showAddDialog = MutableStateFlow(false)
     val showAddDialog: StateFlow<Boolean> = _showAddDialog.asStateFlow()
 
+    /** 添加弹窗顶部是否显示「课程 / 日程」分段控件：只有时间轴视图传 true。 */
+    private val _addDialogAllowAgenda = MutableStateFlow(false)
+    val addDialogAllowAgenda: StateFlow<Boolean> = _addDialogAllowAgenda.asStateFlow()
+
+    /** 添加弹窗打开时落在哪一天：空白点开就是那一天，日程的日期初值取它。 */
+    private val _addDialogDate = MutableStateFlow<LocalDate?>(null)
+    val addDialogDate: StateFlow<LocalDate?> = _addDialogDate.asStateFlow()
+
+    /** 正在编辑的日程；非空时弹窗以「日程」分段打开。 */
+    private val _editingAgenda = MutableStateFlow<AgendaItem?>(null)
+    val editingAgenda: StateFlow<AgendaItem?> = _editingAgenda.asStateFlow()
+
+    private val agendaRepository = AgendaRepository()
+
+    private val _agendaItems = MutableStateFlow<List<AgendaItem>>(emptyList())
+    val agendaItems: StateFlow<List<AgendaItem>> = _agendaItems.asStateFlow()
+
     /** 空白格添加时的默认周次；调课日应传 followWeek（被调来源周） */
     private val _addDialogDefaultWeeks = MutableStateFlow<Set<Int>>(emptySet())
     val addDialogDefaultWeeks: StateFlow<Set<Int>> = _addDialogDefaultWeeks.asStateFlow()
@@ -95,27 +122,39 @@ class CourseViewModel : ViewModel() {
             changeId == "teaching_week_reorganizations"
         val currentScheduleChanged = action == "settings" && changeId == "current_schedule"
         val restoreChanged = action == "restore"
-        if (reorganizationChanged || currentScheduleChanged || restoreChanged) {
-            _dataVersion.value++
-        }
+        val essentialChanged = reorganizationChanged || currentScheduleChanged || restoreChanged
         viewModelScope.launch(ioDispatcher) {
             synchronizedOn(courseRefreshLock) {
-                if (reorganizationChanged || currentScheduleChanged || restoreChanged) {
-                    loadEssentialData()
-                }
-                loadCourses()
+                // 读完再统一 bump：先 bump 会让界面用旧 courses 配新 dataVersion 白重组一次
+                var changed = essentialChanged && loadEssentialData()
+                if (loadCourses()) changed = true
+                if (changed) _dataVersion.value++
                 // 课程变更后重排闹钟并驱动 widget 刷新链，否则新课程在提醒窗口内无驱动源
                 rescheduleReminders()
             }
         }
     }
 
+    /**
+     * 日程变更：只换 [agendaItems] 这一条流，不动 dataVersion。
+     *
+     * dataVersion 会被课表页用来重算「全周次 × 全课程」两张表，日程改动与它们无关，
+     * bump 一次就是白算一遍整张课表。
+     */
+    private val agendaChangedListener: () -> Unit = {
+        viewModelScope.launch(ioDispatcher) {
+            _agendaItems.value = agendaRepository.getAll()
+        }
+    }
+
     init {
         repository.addCourseChangedListener(courseChangedListener)
+        agendaRepository.addChangedListener(agendaChangedListener)
         synchronizedOn(courseRefreshLock) { loadEssentialData() }
         viewModelScope.launch(ioDispatcher) {
             synchronizedOn(courseRefreshLock) { loadCourses() }
         }
+        viewModelScope.launch(ioDispatcher) { _agendaItems.value = agendaRepository.getAll() }
     }
 
     private fun rescheduleReminders() {
@@ -132,10 +171,15 @@ class CourseViewModel : ViewModel() {
     private fun loadEssentialData(): Boolean {
         val currentScheduleId = repository.getCurrentScheduleId()
         val currentRules = repository.getTeachingWeekReorganizations(currentScheduleId)
-        var changed = currentScheduleId != loadedScheduleId ||
-            currentRules != loadedTeachingWeekReorganizations
+        val scheduleChanged = currentScheduleId != loadedScheduleId
+        var changed = scheduleChanged || currentRules != loadedTeachingWeekReorganizations
         loadedScheduleId = currentScheduleId
         loadedTeachingWeekReorganizations = currentRules
+        if (_teachingWeekReorganizations.value != currentRules) {
+            _teachingWeekReorganizations.value = currentRules
+        }
+        // 切表后节假日分区变了：在 IO 先把快照解析好，UI 重组时不再主线程解析 JSON
+        if (scheduleChanged) HolidayManager.loadAllByYear()
         val newTotalWeeks = repository.getTotalWeeks()
         val newClassStartTime = repository.getClassStartTime()
         if (_totalWeeks.value != newTotalWeeks || _classStartTime.value != newClassStartTime) {
@@ -248,7 +292,7 @@ class CourseViewModel : ViewModel() {
                     date = todayLocalDate(),
                     teachingWeek = week.toLong(),
                     rules = repository.getTeachingWeekReorganizations(),
-                    // ⚠ 必须写具名 return@synchronizedOn：`synchronizedOn` 刻意非 inline（见 :core 的 `Lock.kt`），非局部 return 会被 Kotlin 拒绝；此处 lambda 即函数体、块后无代码，具名返回行为一致。
+                    // 须用具名 return@synchronizedOn：该锁非 inline，非局部 return 不被允许，而 lambda 即函数体，具名返回行为一致。
                 ) ?: return@synchronizedOn
             } else null
             _currentWeek.value = week
@@ -354,22 +398,6 @@ class CourseViewModel : ViewModel() {
         }
     }
 
-    // 调课-覆盖：移动到目标位置并删除该周冲突课程
-    fun overwriteCourseForWeek(
-        sourceCourseId: String,
-        week: Int,
-        targetDayOfWeek: Int,
-        targetStartSection: Int,
-        targetEndSection: Int,
-        targetWeek: Int = week
-    ) {
-        mutateCourses {
-            repository.overwriteCourseForWeek(
-                sourceCourseId, week, targetDayOfWeek, targetStartSection, targetEndSection, targetWeek
-            )
-        }
-    }
-
     fun swapCoursesForWeek(
         sourceCourseId: String,
         targetCourseId: String,
@@ -428,9 +456,17 @@ class CourseViewModel : ViewModel() {
         defaultWeeks: Set<Int> = emptySet(),
         customStartTime: String? = null,
         customEndTime: String? = null,
+        /**
+         * 顶部显示「课程 / 日程」分段控件。只有时间轴视图传 true：
+         * 网格里点到的是「某一格课」，那一刻不谈日程。
+         */
+        allowAgenda: Boolean = false,
+        /** 打开时落在这天（时间轴点空白的那天），日程日期初值取它；空则跟随 selectedDay。 */
+        date: LocalDate? = null,
     ) {
         _editingCourse.value = null
-        _selectedDay.value = dayOfWeek ?: 0
+        _editingAgenda.value = null
+        _selectedDay.value = dayOfWeek ?: date?.dayOfWeek?.isoDayNumber ?: 0
         if (startSection != null) {
             _selectedStartSection.value = startSection
             _selectedEndSection.value = endSection ?: startSection
@@ -442,21 +478,59 @@ class CourseViewModel : ViewModel() {
             } else {
                 null
             }
+        _addDialogAllowAgenda.value = allowAgenda
+        _addDialogDate.value = date
         _showAddDialog.value = true
     }
 
     fun showEditDialog(course: Course) {
         _editingCourse.value = course
+        _editingAgenda.value = null
         _addDialogDefaultWeeks.value = emptySet()
         _addDialogCustomTime.value = null
+        _addDialogAllowAgenda.value = false
+        _addDialogDate.value = null
+        _showAddDialog.value = true
+    }
+
+    /** 点日程卡片：同一个弹窗，以「日程」分段打开并带出原值。 */
+    fun showEditAgendaDialog(item: AgendaItem) {
+        _editingCourse.value = null
+        _editingAgenda.value = item
+        _addDialogDefaultWeeks.value = emptySet()
+        _addDialogCustomTime.value = null
+        _addDialogAllowAgenda.value = true
+        _addDialogDate.value = runCatching { LocalDate.parse(item.date) }.getOrNull()
         _showAddDialog.value = true
     }
 
     fun hideDialog() {
         _showAddDialog.value = false
         _editingCourse.value = null
+        _editingAgenda.value = null
         _addDialogDefaultWeeks.value = emptySet()
         _addDialogCustomTime.value = null
+        _addDialogDate.value = null
+    }
+
+    /**
+     * 保存日程，并**覆盖写入**系统日历里对应的事件。
+     *
+     * 每次编辑都先删后插（按 `CUSTOM_APP_URI` 认领），不做增量对比：
+     * 日历事件的字段散落在 Events / Reminders 两张表，逐字段对账的成本远高于重写一条。
+     */
+    fun upsertAgenda(item: AgendaItem) {
+        agendaRepository.upsert(item)
+        val bridge = AgendaCalendarBridge
+        if (!bridge.supported) return
+        viewModelScope.launch(ioDispatcher) { bridge.upsertEvent(item) }
+    }
+
+    fun deleteAgenda(id: String) {
+        agendaRepository.delete(id)
+        val bridge = AgendaCalendarBridge
+        if (!bridge.supported) return
+        viewModelScope.launch(ioDispatcher) { bridge.deleteEvent(id) }
     }
 
     fun showJumpWeekDialog() {
@@ -467,35 +541,35 @@ class CourseViewModel : ViewModel() {
         _showJumpWeekDialog.value = false
     }
 
-    fun getOccupiedWeeks(
+    /** @param weeks 用户当前选中的周次：只报这几周里的重叠，空集直接不提示 */
+    fun getConflictHints(
         dayOfWeek: Int,
         startSection: Int,
         endSection: Int,
+        weeks: Set<Int>,
         excludeIds: Set<String> = emptySet(),
         startTime: String? = null,
         endTime: String? = null
-    ): Set<Int> {
-        return repository.getOccupiedWeeks(
-            dayOfWeek,
-            startSection,
-            endSection,
-            excludeIds,
-            startTime,
-            endTime
-        )
-    }
+    ): List<CourseConflictHint> = repository.getConflictHints(
+        dayOfWeek, startSection, endSection, weeks, excludeIds, startTime, endTime
+    )
 
     fun getCoursesAtSlot(
         week: Int,
         dayOfWeek: Int,
         startSection: Int,
-        endSection: Int
+        endSection: Int,
+        startTime: String? = null,
+        endTime: String? = null,
     ): List<Course> {
-        return repository.getCoursesAtSlot(week, dayOfWeek, startSection, endSection)
+        return repository.getCoursesAtSlot(
+            week, dayOfWeek, startSection, endSection, startTime, endTime
+        )
     }
 
     override fun onCleared() {
         super.onCleared()
         repository.removeCourseChangedListener(courseChangedListener)
+        agendaRepository.removeChangedListener(agendaChangedListener)
     }
 }

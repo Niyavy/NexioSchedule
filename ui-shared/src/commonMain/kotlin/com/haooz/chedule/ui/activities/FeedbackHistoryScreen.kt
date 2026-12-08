@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +41,8 @@ import com.haooz.chedule.ui.components.FeedbackStageBar
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text as Text
 import kotlinx.coroutines.launch
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
+import kotlinx.datetime.number
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import com.haooz.nexioui.card.Card
@@ -52,8 +54,8 @@ import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,10 +98,11 @@ fun FeedbackHistoryScreen(
     }
 
     Scaffold(topBar = {}) { paddingValues ->
+        val listState = rememberLazyListState()
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(listState, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
@@ -311,7 +314,6 @@ internal fun FeedbackPlaceholder(
     actionText: String = "",
     onAction: () -> Unit = {},
 ) {
-    val theme = NexioTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(top = 18.dp, bottom = 14.dp, start = 14.dp, end = 14.dp),
@@ -360,8 +362,8 @@ private fun parseMoment(iso: String) = runCatching {
 internal fun formatDay(iso: String): String {
     if (iso.isBlank()) return ""
     val dt = parseMoment(iso) ?: return iso.take(10)
-    return dt.monthNumber.toString().padStart(2, '0') + "-" +
-        dt.dayOfMonth.toString().padStart(2, '0')
+    return dt.month.number.toString().padStart(2, '0') + "-" +
+        dt.day.toString().padStart(2, '0')
 }
 
 /** ISO-8601（UTC）→ 本地「MM-dd HH:mm」；解析不了就退回原串前 10 位 */

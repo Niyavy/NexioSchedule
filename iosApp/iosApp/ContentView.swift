@@ -205,7 +205,7 @@ private final class AppHostController: UIViewController {
         if #available(iOS 26.0, *) {
             item.identifier = "main-header-more"
         }
-        item.accessibilityLabel = "更多"
+        item.accessibilityLabel = AppL10n.tr("更多")
         item.tintColor = .label
         return item
     }()
@@ -219,7 +219,7 @@ private final class AppHostController: UIViewController {
         if #available(iOS 26.0, *) {
             item.identifier = "main-header-switch"
         }
-        item.accessibilityLabel = "课表切换"
+        item.accessibilityLabel = AppL10n.tr("课表切换")
         item.tintColor = .label
         return item
     }()
@@ -246,7 +246,7 @@ private final class AppHostController: UIViewController {
         self.host = host
         super.init(nibName: nil, bundle: nil)
         // The long-press back menu's last row is this retained root; same as NativeDocumentPageController: Compose draws the visible header, UIKit only needs a parent-facing label and must not render a bar one.
-        title = "主界面"
+        title = AppL10n.tr("主界面")
         navigationItem.title = nil
     }
 
@@ -469,45 +469,75 @@ private final class AppHostController: UIViewController {
     }
 
     /// ⚠ `updateMainHeaderControls` 被 `applyState` 逐帧调用，每次新建 UIMenu 会让导航栏 platter 反复更新（观感即「顶栏重载」），按「排班模式 / 是否带课表外观项」缓存。
-    private var scheduleMenuCache: (shift: Bool, customize: Bool, menu: UIMenu)?
-    private var todayMenuCache: (shift: Bool, customize: Bool, menu: UIMenu)?
+    private var scheduleMenuCache: (shift: Bool, customize: Bool, timeline: Bool, menu: UIMenu)?
+    private var todayMenuCache: (shift: Bool, customize: Bool, timeline: Bool, menu: UIMenu)?
 
     private func scheduleMenu(includeCustomize: Bool) -> UIMenu {
         if let cached = scheduleMenuCache, cached.shift == host.shiftMode,
-           cached.customize == includeCustomize {
+           cached.customize == includeCustomize,
+           cached.timeline == host.scheduleViewIsTimeline {
             return cached.menu
         }
         let menu = makeScheduleMenu(includeCustomize: includeCustomize)
-        scheduleMenuCache = (host.shiftMode, includeCustomize, menu)
+        scheduleMenuCache = (host.shiftMode, includeCustomize, host.scheduleViewIsTimeline, menu)
         return menu
     }
 
     private func todayMenu(includeCustomize: Bool) -> UIMenu {
         if let cached = todayMenuCache, cached.shift == host.shiftMode,
-           cached.customize == includeCustomize {
+           cached.customize == includeCustomize,
+           cached.timeline == host.todayViewIsTimeline {
             return cached.menu
         }
         let menu = makeTodayMenu(includeCustomize: includeCustomize)
-        todayMenuCache = (host.shiftMode, includeCustomize, menu)
+        todayMenuCache = (host.shiftMode, includeCustomize, host.todayViewIsTimeline, menu)
         return menu
     }
 
+    /// 「切换视图」子菜单：课表页与今日页各切各的，勾选跟随各自当前视图。
+    private func viewModeMenu(
+        timeline: Bool,
+        weekAction: String,
+        timelineAction: String
+    ) -> UIMenu {
+        UIMenu(
+            title: AppL10n.tr("切换视图"),
+            image: UIImage(systemName: "rectangle.grid.1x2"),
+            children: [
+                UIAction(
+                    title: AppL10n.tr("周视图"),
+                    state: timeline ? .off : .on
+                ) { [weak self] _ in
+                    self?.host.performMainAction(actionId: weekAction)
+                },
+                UIAction(
+                    title: AppL10n.tr("时间轴"),
+                    state: timeline ? .on : .off
+                ) { [weak self] _ in
+                    self?.host.performMainAction(actionId: timelineAction)
+                },
+            ]
+        )
+    }
+
     private func makeScheduleMenu(includeCustomize: Bool = true) -> UIMenu {
-        var actions: [UIAction] = [
-            UIAction(title: "跳转周数", image: UIImage(systemName: "calendar.badge.clock")) { [weak self] _ in
-                self?.host.performMainAction(actionId: "jumpWeek")
-            }
+        var actions: [UIMenuElement] = [
+            viewModeMenu(
+                timeline: host.scheduleViewIsTimeline,
+                weekAction: "scheduleViewWeek",
+                timelineAction: "scheduleViewTimeline"
+            )
         ]
         if !host.shiftMode {
             actions.append(
-                UIAction(title: "课程管理", image: UIImage(systemName: "books.vertical")) { [weak self] _ in
+                UIAction(title: AppL10n.tr("课程管理"), image: UIImage(systemName: "books.vertical")) { [weak self] _ in
                     self?.host.performMainAction(actionId: "courseManage")
                 }
             )
         }
         if includeCustomize {
             actions.append(
-                UIAction(title: "课表外观", image: UIImage(systemName: "paintbrush")) { [weak self] _ in
+                UIAction(title: AppL10n.tr("课表外观"), image: UIImage(systemName: "paintbrush")) { [weak self] _ in
                     self?.host.performMainAction(actionId: "customize")
                 }
             )
@@ -516,17 +546,19 @@ private final class AppHostController: UIViewController {
     }
 
     private func makeTodayMenu(includeCustomize: Bool = true) -> UIMenu {
-        var actions: [UIAction] = [
-            UIAction(title: "跳转日期", image: UIImage(systemName: "calendar")) { [weak self] _ in
-                self?.host.performMainAction(actionId: "jumpToDate")
-            },
-            UIAction(title: "课程管理", image: UIImage(systemName: "books.vertical")) { [weak self] _ in
+        var actions: [UIMenuElement] = [
+            viewModeMenu(
+                timeline: host.todayViewIsTimeline,
+                weekAction: "todayViewWeek",
+                timelineAction: "todayViewTimeline"
+            ),
+            UIAction(title: AppL10n.tr("课程管理"), image: UIImage(systemName: "books.vertical")) { [weak self] _ in
                 self?.host.performMainAction(actionId: "courseManage")
-            }
+            },
         ]
         if includeCustomize {
             actions.append(
-                UIAction(title: "课表外观", image: UIImage(systemName: "paintbrush")) { [weak self] _ in
+                UIAction(title: AppL10n.tr("课表外观"), image: UIImage(systemName: "paintbrush")) { [weak self] _ in
                     self?.host.performMainAction(actionId: "customize")
                 }
             )
@@ -752,7 +784,7 @@ private final class NativeChromeController: UITabBarController, UITabBarControll
 
     func configure(tabCount: Int, shiftMode: Bool, selectedIndex: Int) {
         // 第三格是设置页入口（原「我的」已改名）
-        let titles = shiftMode ? ["排班课表", "设置"] : ["今日", "课程表", "设置"]
+        let titles = shiftMode ? [AppL10n.tr("排班课表"), AppL10n.tr("设置")] : [AppL10n.tr("今日"), AppL10n.tr("课程表"), AppL10n.tr("设置")]
         let count = min(titles.count, max(1, tabCount))
         if configuredShiftMode != shiftMode || configuredTabCount != count {
             configuredShiftMode = shiftMode

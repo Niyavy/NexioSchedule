@@ -8,12 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * 匿名统计上报。
- *
- * ⚠ 上报负载的字段名（`device_id` / `event_type` / `device_model` / `android_version`
- * / `sdk_level` …）是服务端既有统计口径，一个字都不能改。
- */
+/** 匿名统计上报；负载字段名是服务端既有口径，须保持不变。 */
 object StatsReporter {
     private const val TAG = "StatsReporter"
     // 统一走域名 HTTPS，不再直连
@@ -58,13 +53,23 @@ object StatsReporter {
     }
 
     /**
+     * 同意前返回空壳：兼容判断仍可拿到 sdkLevel，型号/品牌/厂商/系统版本一个都不读。
+     * 这是第二道闸 —— 上报入口另有同意判断，防止新增调用点绕过。
+     */
+    private fun deviceInfoIfConsented(): DeviceInfo =
+        if (PrivacyConsent.hasConsented()) currentDeviceInfo()
+        else DeviceInfo(model = "", brand = "", manufacturer = "", osVersion = "", sdkLevel = 0)
+
+    /**
      * 读取平台稳定设备标识。
      *
      * 与统计上报是同一个 ID —— 服务端按它算每台设备每天的 AI 用量。
      * 标识由平台提供（Android ANDROID_ID 派生 / iOS Keychain / 桌面机器码），
      * 卸载重装后保持不变；取不到时返回空串，不再生成随机匿名 ID 兜底。
+     * 同意前直接返回空串，连 `stableDeviceId()` 都不调（ANDROID_ID 属于敏感标识）。
      */
     internal fun ensureDeviceId(): String {
+        if (!PrivacyConsent.hasConsented()) return ""
         deviceId?.let { return it }
         val id = stableDeviceId()
         if (id.isBlank()) {
@@ -78,7 +83,7 @@ object StatsReporter {
      *  `internal` 而非 private：字段名是服务端既有统计口径，用测试锁住。
      *  `platform` 是新增维度（android / ios / desktop），服务端不认识时会忽略，不影响旧口径。 */
     internal fun buildPayload(eventType: String): String {
-        val device = currentDeviceInfo()
+        val device = deviceInfoIfConsented()
         return jsonObjectOf(
             "device_id" to ensureDeviceId(),
             "event_type" to eventType,
@@ -119,13 +124,11 @@ object StatsReporter {
     }
 
     /**
-     * 上报安装事件的实际逻辑（可挂起、可测）。
-     *
-     * ⚠ 只有上报成功才落盘标记，否则下次启动会重试 —— 反过来（先标记后上报）会永久丢失安装量。
-     *
+     * 上报安装事件（可挂起、可测）；只有成功才落盘标记以便失败重试。
      * @return 是否成功上报
      */
     internal suspend fun reportInstallOnceSuspending(): Boolean {
+        if (!PrivacyConsent.hasConsented()) return false
         val prefs = AppStorage.store(PREFS)
         if (prefs.getBoolean(KEY_INSTALL_REPORTED, false)) return false
 
@@ -138,17 +141,20 @@ object StatsReporter {
 
     /** 上报安装事件（仅每个设备首次上报，成功后才标记，避免重复/丢失） */
     fun reportInstallOnce() {
+        if (!PrivacyConsent.hasConsented()) return
         if (AppStorage.store(PREFS).getBoolean(KEY_INSTALL_REPORTED, false)) return
         CoroutineScope(ioDispatcher).launch { reportInstallOnceSuspending() }
     }
 
     internal suspend fun reportActiveSuspending(): Boolean {
+        if (!PrivacyConsent.hasConsented()) return false
         val json = buildPayload("active")
         NexioLog.i(TAG, "上报 active: payload=$json")
         return postWithRetry(json)
     }
 
     fun reportActive() {
+        if (!PrivacyConsent.hasConsented()) return
         CoroutineScope(ioDispatcher).launch { reportActiveSuspending() }
     }
 }

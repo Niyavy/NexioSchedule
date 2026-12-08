@@ -18,7 +18,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
+import kotlinx.datetime.number
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
@@ -34,23 +35,12 @@ import kotlinx.serialization.json.putJsonArray
 import kotlin.coroutines.resume
 
 /**
- * 鸿蒙端的课程提醒排程（对应安卓的 `CourseReminderHelper` / iOS 的 `IosCourseNotifier`）。
+ * 鸿蒙端课程提醒排程，对应 Android `CourseReminderHelper` / iOS `IosCourseNotifier`。
  *
- * 职责切分与 iOS 一致：**这里只做平台无关的计算**（读开关、按日解析课表、限流排序），
- * 真正发通知的动作交给 ArkTS（见 `ReminderHost.ets`）。
- *
- * | 能力 | 安卓 | 鸿蒙 |
- * |---|---|---|
- * | 课前 / 次日提醒 | AlarmManager 精确闹钟 | 普通通知（ArkTS 进程内定时，到点 publish） |
- * | 课中实况 | 常驻通知 + 超级岛 | 实况窗未接（等 AGC 权益） |
- * | 免打扰 / 电池优化 / Shizuku | 有系统 API | 无对应概念，页面已隐藏这些行 |
- *
- * 注意：普通通知只能在本进程存活时触发；应用被系统回收后定时器消失，
- * 下次打开应用会重新对账。要在进程被杀死后仍准时提醒，需要「代理提醒」
- * (`reminderAgentManager`)，它依赖 AGC 申请的 `PUBLISH_AGENT_REMINDER` 受限权限，
- * 协议不变，届时只改 `ReminderHost.ets` 的发布实现。
- *
- * 每次对账都是「先全撤，再全发」（与安卓/iOS 同序），删课/改名不会留下孤儿提醒。
+ * 只做平台无关计算（读开关、按日解析、限流排序），发通知交给 ArkTS（`ReminderHost.ets`）。能力对照：
+ * 课前 / 次日提醒为 ArkTS 进程内普通通知（安卓用 AlarmManager 精确闹钟），课中实况窗未接（等 AGC 权益），免打扰 / 电池优化 / Shizuku 无对应概念（页面已隐藏）。
+ * 普通通知仅在进程存活时触发，回收后下次打开重新对账；要进程杀死后仍准时需 `reminderAgentManager`（依赖 AGC 受限权限）。
+ * 每次对账「先全撤再全发」（同安卓 / iOS），不留孤儿提醒。
  */
 internal object OhosCourseReminder {
 
@@ -150,8 +140,8 @@ internal object OhosCourseReminder {
                         put("title", item.title.take(120))
                         put("content", item.content.take(240))
                         put("year", item.fireDate.year)
-                        put("month", item.fireDate.monthNumber)
-                        put("day", item.fireDate.dayOfMonth)
+                        put("month", item.fireDate.month.number)
+                        put("day", item.fireDate.day)
                         put("hour", item.fireTime.hour)
                         put("minute", item.fireTime.minute)
                     }
@@ -204,13 +194,13 @@ internal object OhosCourseReminder {
             val courseName = ClassroomLabel.applyCourse(course.name, rule)
             val classroom = ClassroomLabel.apply(course.classroom, rule)
             val title = if (leadMinutes > 0) {
-                L("%s · %d分钟后上课", "%s · Class in %d min")(courseName, leadMinutes)
+                L("%s · %d分钟后上课", "%s · Class in %d min", "%s · %d分鐘後上課", "%s · %d分鐘後上課", "%s · あと%d分で授業開始")(courseName, leadMinutes)
             } else {
-                L("%s · 即将上课", "%s · Starting soon")(courseName)
+                L("%s · 即将上课", "%s · Starting soon", "%s · 即將上課", "%s · 即將上課", "%s · まもなく授業開始")(courseName)
             }
             val section = sectionText(course)
             val body = buildString {
-                val separator = L("｜", " · ")()
+                val separator = L("｜", " · ", "｜", "｜", "｜")()
                 if (section.isNotEmpty()) append(section)
                 if (classroom.isNotEmpty()) {
                     if (isNotEmpty()) append(separator)
@@ -268,7 +258,7 @@ internal object OhosCourseReminder {
             fireEpochMillis = fireEpoch,
             fireDate = today,
             fireTime = fireTime,
-            title = L("明日课程（%d 节）", "Tomorrow's Classes (%d)")(resolution.courses.size),
+            title = L("明日课程（%d 节）", "Tomorrow's Classes (%d)", "明日課程（%d 節）", "明日課程（%d 節）", "明日の授業（%d 時限）")(resolution.courses.size),
             content = lines.joinToString("\n"),
         )
     }
@@ -289,8 +279,8 @@ internal object OhosCourseReminder {
 
     private fun sectionText(course: Course): String =
         if (course.startSection == course.endSection) {
-            L("第%d节", "Period %d")(course.startSection)
+            L("第%d节", "Period %d", "第%d節", "第%d節", "第%d時限")(course.startSection)
         } else {
-            L("第%d-%d节", "Periods %d-%d")(course.startSection, course.endSection)
+            L("第%d-%d节", "Periods %d-%d", "第%d-%d節", "第%d-%d節", "第%d-%d時限")(course.startSection, course.endSection)
         }
 }

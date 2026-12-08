@@ -1,12 +1,9 @@
 package com.haooz.chedule.ui.activities.today
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -14,9 +11,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,20 +25,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +64,8 @@ import com.haooz.chedule.data.util.todayLocalDate
 import com.haooz.chedule.i18n.AssistantStr
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.nexioui.progressbar.ProgressBar
+import com.haooz.chedule.ui.components.LocalNestedHorizontalPagerBounds
+import com.haooz.chedule.ui.components.PagerPageIndicator
 import com.haooz.chedule.ui.components.WeatherAlertBadge
 import com.haooz.chedule.weather.WeatherAlert
 import com.haooz.chedule.ui.components.text.material.Text as Text
@@ -82,10 +93,13 @@ import com.haooz.chedule.uishared.resources.icon_sunny
 import com.haooz.chedule.uishared.resources.icon_sunny_night
 import com.haooz.chedule.uishared.resources.icon_t_storm
 import com.haooz.chedule.ui.components.LocalSoftGlassSurface
+import com.haooz.softglass.backdrop.GlassBackdrop
+import com.haooz.softglass.glass.SoftGlassStyle
 import com.haooz.softglass.shape.ContinuousCapsule
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalTime
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -95,18 +109,8 @@ import com.haooz.nexioui.icon.extended.ChevronForward
 import com.haooz.nexioui.theme.NexioTheme
 
 /**
- * 中文现象文本 → 图标。
- *
- * 按**关键词**匹配而不是枚举：三家源的现象词表各写各的（"小到中雨"/"强阵雨"/"霾"），
- * 枚举永远落后一步，关键词包含关系才是稳的。internal 是因为天气详情页也要用同一套，
- * 两处图标打起来比没有图标更难看。
- *
- * 判断顺序是**强度从重到轻**，不是从常见到少见：
- * 「大到暴雪」同时含"暴雪"和"雪"，先命中哪条决定画哪个图标；暴雨/大雪排在小雨/小雪前面，
- * 否则所有雨天都会退化成毛毛雨图标。同理「雨夹雪」必须排在"雨"判定之前。
- *
- * ⚠ 资源里**没有风图标、也没有"未知"图标**：大风借中性云顶替，空现象同样走中性云 ——
- * 千万别让它落到兜底的"晴"（阴天显示大太阳是最容易被当成 bug 报上来的）。
+ * 中文现象文本 → 图标，按关键词匹配（枚举会落后于各源的词表）、强度从重到轻判断。
+ * 没有风/未知图标，大风与空现象走中性云，避免兜底成"晴"。
  */
 internal fun weatherIconRes(type: String, isNight: Boolean = false): DrawableResource = when {
     type.contains("冰雹") || type.contains("雷") -> Res.drawable.icon_t_storm
@@ -164,6 +168,7 @@ private fun StatusBadge(text: String) {
 
 // 上下留白恒为 RULE_GAP；条本体高度与视效由 COUI 锥光组件自管
 private val RULE_GAP = 10.dp
+private val PagerEdgeFade = 16.dp
 
 /**
  * 今日助手卡片的读条：COUI IntentSeekBar 锥光，1:1 移植。
@@ -207,14 +212,24 @@ data class WeatherData(
     }
 }
 
+/** 卡片的一页：进行中的课各有自己的倒计时；空档时只有一页「下节课」。 */
+private data class CourseStatusPage(
+    /** null = 当前无课；占位页让卡片高度与动画走同一条路径。 */
+    val course: Course?,
+    val label: String,
+    val timeMessage: String,
+    val progressPercent: Int?,
+    /** 进行中课的结束时刻；下一节课页为 null。 */
+    val end: LocalTime?,
+    val ongoing: Boolean,
+)
+
 private data class CourseStatus(
+    val pages: List<CourseStatusPage> = emptyList(),
     val currentCourse: Course? = null,
     val nextCourse: Course? = null,
-    val timeMessage: String = "",
-    /** 当前课结束时刻；跨过该时刻时触发下课庆祝 */
+    /** 最早下课的结束时刻；跨过该时刻时触发下课庆祝 */
     val currentEnd: LocalTime? = null,
-    /** 当前课已过的整数百分比（0..100）；null = 不在课上 */
-    val progressPercent: Int? = null
 )
 
 /** 上课进度按整数百分比量化：一节课约 27 秒才跨 1%，进度条看起来仍连续。 */
@@ -231,26 +246,55 @@ private fun rememberCourseStatus(
     courses: List<Course>,
     sectionTimes: Map<Int, String>
 ): CourseStatus {
-    // 时间区间只随 courses/sectionTimes 重算；保持原顺序以兼容 first-match
+    // 与 generateSmartTip 共用按开始时刻排序的区间，避免状态栏与提示语指向不同课程
     val ranges = remember(courses, sectionTimes) {
-        buildCourseTimeRanges(courses, sectionTimes, sortByStart = false)
+        buildCourseTimeRanges(courses, sectionTimes, sortByStart = true)
     }
     fun statusAt(now: LocalTime): CourseStatus {
         // 开始含、结束不含，避免整点卡在「正在上课」；跨午夜课由 coursePeriodOngoing 兜住
-        val current = ranges.find { coursePeriodOngoing(it.start, it.end, now) }
+        // 最先下课的排在第一页，打开卡片先看到最该处理的一门
+        val ongoing = ranges.filter { coursePeriodOngoing(it.start, it.end, now) }
+            .sortedBy { millisBetween(now, it.end, allowRollover = true) }
         val next = ranges.find { now < it.start }
-        val message = when {
-            current != null -> formatRemainingUntil(now, current.end, isCountdownToStart = false)
-            next != null -> formatRemainingUntil(now, next.start, isCountdownToStart = true)
-            courses.isEmpty() -> ""
-            else -> ""
+        val pages = buildList {
+            ongoing.forEach { range ->
+                val index = size + 1
+                add(
+                    CourseStatusPage(
+                        course = range.course,
+                        label = if (ongoing.size > 1) {
+                            AssistantStr.inClassPage(index, ongoing.size)
+                        } else AssistantStr.inClass(),
+                        timeMessage = formatRemainingUntil(now, range.end, isCountdownToStart = false),
+                        progressPercent = progressPercentOf(range, now),
+                        end = range.end,
+                        ongoing = true,
+                    )
+                )
+            }
+            if (ongoing.isEmpty() && next != null) {
+                add(
+                    CourseStatusPage(
+                        course = next.course,
+                        label = AssistantStr.nextClass(),
+                        timeMessage = formatRemainingUntil(now, next.start, isCountdownToStart = true),
+                        progressPercent = null,
+                        end = null,
+                        ongoing = false,
+                    )
+                )
+            }
+            // 空档也留一页：分页高度与退场动画走同一条路径，不用另一套空状态布局
+            if (ongoing.isEmpty() && next == null) {
+                add(CourseStatusPage(null, "", "", null, null, false))
+            }
         }
+        val primaryEnd = ongoing.map { it.end }.minOrNull()
         return CourseStatus(
-            currentCourse = current?.course,
+            pages = pages,
+            currentCourse = ongoing.firstOrNull()?.course,
             nextCourse = next?.course,
-            timeMessage = message,
-            currentEnd = current?.end,
-            progressPercent = current?.let { progressPercentOf(it, now) }
+            currentEnd = primaryEnd,
         )
     }
     // 初值当场算出来：留空会让新组合的卡先闪一帧「当前没有课程」（借位页 / 首次进页都踩得到）
@@ -326,6 +370,27 @@ private fun pickTip(variants: List<String>, seed: Int): String {
     // 乘法打散再取模：相邻 seed 不会落成同一下标
     val mixed = (seed.toLong() * 2_654_435_761L + 0x9E37_79B9L) and 0x7FFF_FFFFL
     return variants[(mixed % variants.size).toInt()]
+}
+
+/** 阶段标识：分钟未变但阶段切换（整点下课等）时也能触发提示重算。 */
+private fun smartTipPhaseKey(
+    courses: List<Course>,
+    sectionTimes: Map<Int, String>,
+    now: LocalTime
+): String {
+    val ranges = buildCourseTimeRanges(courses, sectionTimes)
+    val ongoing = ranges.filter { coursePeriodOngoing(it.start, it.end, now) }
+    val primary = ongoing.minByOrNull { millisBetween(now, it.end, allowRollover = true) }
+    val next = ranges.find { now < it.start }
+    val prev = ranges.lastOrNull { coursePeriodCompleted(it.start, it.end, now) }
+    return when {
+        primary != null -> "ongoing:${primary.end}:${ongoing.size}"
+        prev != null && next != null -> "break:${next.start}"
+        prev != null && next == null -> "done"
+        next != null -> "before:${next.start}"
+        ranges.isEmpty() && courses.isNotEmpty() -> "missing:${courses.size}"
+        else -> "free:${now.hour}"
+    }
 }
 
 /** 智能提醒文案：按时段/课间/课前分档轮换；分钟数一律交给顶部倒计时，不在这里重复。 */
@@ -407,20 +472,26 @@ private fun generateSmartTip(
         return pickTip(pool, seed = seedOf(0)) + note
     }
 
-    val ongoing = ranges.find { coursePeriodOngoing(it.start, it.end, now) }
+    val ongoing = ranges.filter { coursePeriodOngoing(it.start, it.end, now) }
+    val primary = ongoing.minByOrNull { millisBetween(now, it.end, allowRollover = true) }
     val next = ranges.find { now < it.start }
     val prev = ranges.lastOrNull { coursePeriodCompleted(it.start, it.end, now) }
 
     val totalCount = courses.size
+    val validCount = ranges.size
+    val missingTimeCount = (totalCount - validCount).coerceAtLeast(0)
 
     return when {
         // 上课中：按「课上到哪一段」分档，剩余时间交给顶部倒计时
-        ongoing != null -> {
-            // 连堂判断只对同日课有意义；跨午夜课结束点在次日，当天没有「下一节」
-            val nextAfter = if (ongoing.end > ongoing.start) {
-                ranges.find { it.start > ongoing.end }
+        primary != null -> {
+            // 重叠时以最后下课的一门为基准，别在还有课上着时说「课间」；单门课时口径不变
+            val boundary = if (ongoing.size > 1) {
+                ongoing.maxByOrNull { millisBetween(now, it.end, allowRollover = true) } ?: primary
+            } else primary
+            val nextAfter = if (boundary.end > boundary.start) {
+                ranges.find { it.start > boundary.end }
             } else null
-            val gap = nextAfter?.let { ceilMinutesUntil(ongoing.end, it.start) }
+            val gap = nextAfter?.let { ceilMinutesUntil(boundary.end, it.start) }
             val gapPart = when {
                 gap != null && gap <= 3 -> AssistantStr.gapBackToBack()
                 gap != null && gap <= 10 -> AssistantStr.gapQuickRefuel()
@@ -428,7 +499,7 @@ private fun generateSmartTip(
                 gap != null && gap <= 30 -> AssistantStr.gapLeaveRoom()
                 else -> ""
             }
-            val remaining = ceilMinutesUntil(now, ongoing.end)
+            val remaining = ceilMinutesUntil(now, primary.end)
             val pool = when {
                 remaining <= 1 -> listOf(
                     AssistantStr.endWrapUpNow(),
@@ -500,102 +571,124 @@ private fun generateSmartTip(
             pickTip(pool, seed = seedOf(remainToNext / 10))
         }
 
-        // 今天课已上完
+        // 今天课已上完：分母只算填了时间的课，缺时间单独缀一句
         prev != null && next == null -> {
             val completedCount = ranges.count { coursePeriodCompleted(it.start, it.end, now) }
             val pool = when {
-                completedCount >= totalCount -> listOf(
-                    AssistantStr.doneClaimKnowledge(totalCount),
-                    AssistantStr.doneNextLevel(totalCount),
-                    AssistantStr.doneOffClock(totalCount)
+                completedCount >= validCount -> listOf(
+                    AssistantStr.doneClaimKnowledge(completedCount),
+                    AssistantStr.doneNextLevel(completedCount),
+                    AssistantStr.doneOffClock(completedCount)
                 )
                 else -> listOf(
-                    AssistantStr.doneOnPlan(completedCount, totalCount),
-                    AssistantStr.doneProgress(completedCount, totalCount),
+                    AssistantStr.doneOnPlan(completedCount, validCount),
+                    AssistantStr.doneProgress(completedCount, validCount),
                     AssistantStr.doneSteadyFinish()
                 )
             }
-            pickTip(pool, seed = seedOf(0)) + tomorrowNote()
+            val missingSuffix =
+                if (missingTimeCount > 0) AssistantStr.timesMissingSuffix(missingTimeCount) else ""
+            pickTip(pool, seed = seedOf(0)) + tomorrowNote() + missingSuffix
         }
 
-        // 还没上课：按「离上课还有多远」分档
+        // 还没上课：按「离上课还有多远」分档；冲刺用精确毫秒，避免 ceil 把 <1 分钟吞成 1
         next != null -> {
-            val minutes = ceilMinutesUntil(now, next.start)
+            val remainToNextMs = millisBetween(now, next.start, allowRollover = true)
+            val minutes = ceilMinutesOf(remainToNextMs)
             val room = roomOf(next.course)
             val name = next.course.name
             val hour = now.hour
             val dayPlanPool = when {
-                totalCount >= 5 -> listOf(
-                    AssistantStr.planHeavy(totalCount),
-                    AssistantStr.planHeavyRation(totalCount),
-                    AssistantStr.planHeavyBattery(totalCount)
+                validCount >= 5 -> listOf(
+                    AssistantStr.planHeavy(validCount),
+                    AssistantStr.planHeavyRation(validCount),
+                    AssistantStr.planHeavyBattery(validCount)
                 )
-                totalCount >= 3 -> listOf(
-                    AssistantStr.planNormal(totalCount),
-                    AssistantStr.planNormalPace(totalCount),
-                    AssistantStr.planNormalFollow(totalCount)
+                validCount >= 3 -> listOf(
+                    AssistantStr.planNormal(validCount),
+                    AssistantStr.planNormalPace(validCount),
+                    AssistantStr.planNormalFollow(validCount)
                 )
                 else -> listOf(
-                    AssistantStr.planFewDontFloat(totalCount),
-                    AssistantStr.planFewSpendWisely(totalCount),
-                    AssistantStr.planLightDay(totalCount)
+                    AssistantStr.planFewDontFloat(validCount),
+                    AssistantStr.planFewSpendWisely(validCount),
+                    AssistantStr.planLightDay(validCount)
                 )
             }
             val dayPlan = pickTip(dayPlanPool, seed = seedOf(1))
-            val pool = when {
-                minutes > 180 -> listOf(
-                    AssistantStr.firstFarHours(dayPlan),
-                    AssistantStr.firstFarOwnRhythm(dayPlan),
-                    AssistantStr.firstFarDontCrash(dayPlan)
-                )
-                minutes > 90 -> listOf(
-                    AssistantStr.first90Room(dayPlan, room),
-                    AssistantStr.first90Until(dayPlan, name),
-                    AssistantStr.first90NoRush(dayPlan)
-                )
-                minutes > 30 -> listOf(
-                    AssistantStr.first30GetReady(dayPlan, room),
-                    AssistantStr.first30PackUp(name, room),
-                    AssistantStr.first30WarmUp(dayPlan)
-                )
-                minutes > 15 -> listOf(
-                    AssistantStr.first15HeadOut(room),
-                    AssistantStr.first15RouteSet(name),
-                    AssistantStr.first15Buffer(room)
-                )
-                minutes > 5 -> listOf(
-                    AssistantStr.first5NoDawdle(room),
-                    AssistantStr.first5SteadyWalk(room),
-                    AssistantStr.first5LeaveNow(room)
-                )
-                minutes >= 1 -> listOf(
-                    AssistantStr.first1KeepPace(room),
-                    AssistantStr.first1NoSprint(room),
-                    AssistantStr.first1TakeSeat(room)
-                )
-                else -> {
-                    // 只有这一支要统计午/晚节数，别每次调用都全表扫两遍
-                    val afternoonCount = courses.count {
-                        it.periodIndex(sectionTimes, morningSections, afternoonSections) == Course.PERIOD_AFTERNOON
-                    }
-                    val eveningCount = courses.count {
-                        it.periodIndex(sectionTimes, morningSections, afternoonSections) == Course.PERIOD_EVENING
-                    }
-                    val periodHint = when {
-                        afternoonCount > 0 && hour in 12..13 ->
-                            AssistantStr.hintAfternoonMore(afternoonCount)
-                        eveningCount > 0 && hour in 14..17 ->
-                            AssistantStr.hintEveningMore(eveningCount)
-                        else -> ""
-                    }
+            val tip = when {
+                remainToNextMs <= 60_000L -> pickTip(
                     listOf(
-                        AssistantStr.rushHurryIn(room) + periodHint,
-                        AssistantStr.rushBellRinging(room) + periodHint,
-                        AssistantStr.rushStraightIn(name) + periodHint
-                    )
-                }
+                        AssistantStr.rushHurryIn(room),
+                        AssistantStr.rushBellRinging(room),
+                        AssistantStr.rushStraightIn(name)
+                    ),
+                    seed = seedOf(0)
+                )
+                minutes <= 5 -> pickTip(
+                    listOf(
+                        AssistantStr.first1KeepPace(room),
+                        AssistantStr.first1NoSprint(room),
+                        AssistantStr.first1TakeSeat(room)
+                    ),
+                    seed = seedOf(1)
+                )
+                minutes <= 15 -> pickTip(
+                    listOf(
+                        AssistantStr.first5NoDawdle(room),
+                        AssistantStr.first5SteadyWalk(room),
+                        AssistantStr.first5LeaveNow(room)
+                    ),
+                    seed = seedOf(minutes / 5)
+                )
+                minutes <= 30 -> pickTip(
+                    listOf(
+                        AssistantStr.first15HeadOut(room),
+                        AssistantStr.first15RouteSet(name),
+                        AssistantStr.first15Buffer(room)
+                    ),
+                    seed = seedOf(minutes / 15)
+                )
+                minutes <= 90 -> pickTip(
+                    listOf(
+                        AssistantStr.first30GetReady(dayPlan, room),
+                        AssistantStr.first30PackUp(dayPlan, name),
+                        AssistantStr.first30WarmUp(dayPlan)
+                    ),
+                    seed = seedOf(minutes / 15)
+                )
+                minutes <= 180 -> pickTip(
+                    listOf(
+                        AssistantStr.first90Room(dayPlan, room),
+                        AssistantStr.first90Until(dayPlan, name),
+                        AssistantStr.first90NoRush(dayPlan)
+                    ),
+                    seed = seedOf(minutes / 15)
+                )
+                else -> pickTip(
+                    listOf(
+                        AssistantStr.firstFarHours(dayPlan),
+                        AssistantStr.firstFarOwnRhythm(dayPlan),
+                        AssistantStr.firstFarDontCrash(dayPlan)
+                    ),
+                    seed = seedOf(minutes / 15)
+                )
             }
-            pickTip(pool, seed = seedOf(minutes / 15))
+            // 后续时段预告只在候场宽裕 (>20 分钟) 时给，别在冲刺时添乱、拉长文案
+            val periodHint = if (minutes > 20) {
+                val afternoonCount = courses.count {
+                    it.periodIndex(sectionTimes, morningSections, afternoonSections) == Course.PERIOD_AFTERNOON
+                }
+                val eveningCount = courses.count {
+                    it.periodIndex(sectionTimes, morningSections, afternoonSections) == Course.PERIOD_EVENING
+                }
+                when {
+                    afternoonCount > 0 && hour in 12..13 -> AssistantStr.hintAfternoonMore(afternoonCount)
+                    eveningCount > 0 && hour in 14..17 -> AssistantStr.hintEveningMore(eveningCount)
+                    else -> ""
+                }
+            } else ""
+            tip + periodHint
         }
 
         else -> pickTip(
@@ -606,6 +699,73 @@ private fun generateSmartTip(
             ),
             seed = seedOf(0)
         )
+    }
+}
+
+@Composable
+private fun CoursePageContent(
+    page: CourseStatusPage,
+    showClassroom: Boolean,
+    showTeacher: Boolean,
+    accent: Color,
+    nameStyle: TextStyle,
+    metaStyle: TextStyle,
+    countdownStyle: TextStyle,
+    emptyName: String,
+) {
+    // Pager 把 pageContent 的每个顶层节点当成一页横排，必须自己收成一个 Column
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (page.label.isNotBlank() || page.timeMessage.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (page.label.isNotBlank()) StatusBadge(text = page.label)
+                if (page.timeMessage.isNotBlank()) {
+                    Text(
+                        text = page.timeMessage,
+                        style = countdownStyle,
+                        fontWeight = FontWeight.Medium,
+                        color = accent,
+                        textAlign = TextAlign.End,
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        Text(
+            text = page.course?.name ?: emptyName,
+            style = nameStyle,
+            fontWeight = FontWeight.SemiBold,
+            color = NexioTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        val meta = buildString {
+            val location = if (showClassroom) page.course?.classroom.orEmpty() else ""
+            val teacher = if (showTeacher) page.course?.teacher.orEmpty() else ""
+            if (location.isNotBlank()) append(location)
+            if (location.isNotBlank() && teacher.isNotBlank()) append(" · ")
+            if (teacher.isNotBlank()) append(teacher)
+        }
+        if (meta.isNotBlank()) {
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = meta,
+                style = metaStyle,
+                color = NexioTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.height(RULE_GAP))
+        CourseRuleBar(percent = page.progressPercent)
+        Spacer(modifier = Modifier.height(RULE_GAP))
     }
 }
 
@@ -623,6 +783,9 @@ fun TodayAssistantCard(
     showClassroom: Boolean = true,
     showTeacher: Boolean = true,
     surfaceOpacity: Float,
+    /** 今日页实时采样源；从 TodayAssistantCardData 透传，null 时走原静态壁纸。 */
+    glassBackdrop: GlassBackdrop? = null,
+    glassStyle: SoftGlassStyle? = null,
     /** 下课烟花（Android = FireworksOverlay，依赖 LocalContext/nanoTime）；null = 该端无此效果 */
     fireworksOverlay: (@Composable (trigger: Int, modifier: Modifier) -> Unit)? = null,
     /** 点击天气行进入天气详情页；null = 该端还没接详情页（此时整行不可点） */
@@ -633,14 +796,27 @@ fun TodayAssistantCard(
     val showWeather = rememberWeatherVisible()
     // 徽标、倒计时、进度条、柔光共用同一支强调色，避免多色打架
     val accent = NexioTheme.colorScheme.primary
+    val density = LocalDensity.current
+    val pages = courseStatus.pages
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+    val pagerScope = rememberCoroutineScope()
+    // 报告内层 Pager 的屏幕区域，外层翻日手势从这里经过时把手势留给内层
+    val nestedPagerBounds = LocalNestedHorizontalPagerBounds.current
+    DisposableEffect(nestedPagerBounds) {
+        onDispose { nestedPagerBounds.bounds = null }
+    }
+    LaunchedEffect(pages.map { it.course?.id ?: "empty" }.joinToString()) {
+        val target = pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+        if (target != pagerState.currentPage) pagerState.animateScrollToPage(target)
+    }
+    val pageIndex = pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     // TextStyle.copy 会新建对象，按主题记一次，别每次重组都重建
     val textStyles = NexioTheme.textStyles
     val nameStyle = remember(textStyles) { textStyles.body1.copy(fontSize = 18.sp) }
     val metaStyle = remember(textStyles) { textStyles.body2.copy(fontSize = 13.sp) }
     val countdownStyle = remember(textStyles) { textStyles.footnote1.copy(fontSize = 13.sp) }
-    // ⚠ 不要回落到 courses.lastOrNull()：全部上完后状态已是「当前没有课程」，
-    //   颜色却还挂着最后一节课 —— 那就是一片永远散不掉的残留色斑
-    val tintCourse = courseStatus.currentCourse ?: courseStatus.nextCourse
+    // 柔光跟着当前页走；全部上完后该状态是「当前没有课程」，回落会留下散不掉的残留色
+    val tintCourse = pages.getOrNull(pageIndex)?.course ?: courseStatus.currentCourse ?: courseStatus.nextCourse
     val isDarkTheme = isAppDarkTheme()
     val tintTarget = remember(tintCourse, isDarkTheme) {
         tintCourse?.let { course ->
@@ -671,14 +847,15 @@ fun TodayAssistantCard(
     var smartTip by remember { mutableStateOf("") }
     // 盐放 remember：每次进今日页换一次，同一时段重进也能换句；现算会每秒跳
     val tipSalt = remember { kotlin.random.Random.nextInt() }
-    // 每秒唤醒，但文案的分档全按分钟量化 ⇒ 只在分钟变化时重算，省掉 59/60 的重复计算
+    // 分钟变化或阶段切换（整点下课等）任一满足就重算，避免卡在上一阶段 60 秒
     LaunchedEffect(courses, tomorrowCourses, sectionTimes, morningSections, afternoonSections) {
-        var lastMinute = -1
+        var lastKey = ""
         while (true) {
             val now = nowLocalTime()
             val minute = now.hour * 60 + now.minute
-            if (minute != lastMinute) {
-                lastMinute = minute
+            val key = "$minute|${smartTipPhaseKey(courses, sectionTimes, now)}"
+            if (key != lastKey) {
+                lastKey = key
                 val newTip = generateSmartTip(
                     courses, tomorrowCourses, sectionTimes, morningSections, afternoonSections, tipSalt
                 ).orEmpty()
@@ -705,12 +882,13 @@ fun TodayAssistantCard(
         }
     }
 
-    // ⚠ 别给这个 Box 挂 animateContentSize：它会按目标尺寸裁内容，首帧就是从 0 高度展开、
-    //   底部圆角先被切成直角。高度变化交给下面各行动画自己收拢
+    // 不挂 animateContentSize：它会按目标尺寸裁内容，高度变化交给各行动画收拢
     Box(modifier = Modifier.fillMaxWidth()) {
         BlurCard(
             surfaceOpacity = surfaceOpacity,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            glassBackdrop = glassBackdrop,
+            glassStyle = glassStyle,
         ) {
             Column(
                 modifier = Modifier
@@ -718,113 +896,76 @@ fun TodayAssistantCard(
                     // 渐变画在内容之下、玻璃面之上；alpha 在绘制期读，淡出只失效绘制
                     .drawBehind { tintBrush?.let { drawRect(it, alpha = tintFade.value) } }
                     .padding(
-                        start = 16.dp,
                         top = 14.dp,
-                        end = 16.dp,
                         bottom = if (showWeather) 10.dp else 14.dp,
                     )
             ) {
-                val currentCourse = courseStatus.currentCourse
-                val nextCourse = courseStatus.nextCourse
-                // 当前优先、其次下一节；两者都空才是「当前没有课程」
-                val active = currentCourse ?: nextCourse
-
-                val label = when {
-                    currentCourse != null -> AssistantStr.inClass()
-                    nextCourse != null -> AssistantStr.nextClass()
-                    else -> ""
-                }
-                val name = active?.name
-                    ?: if (courses.isEmpty()) AssistantStr.noCourseTodayRest() else AssistantStr.noCourseNow()
-
-                // ⚠ AnimatedVisibility 播 exit 时 content 仍在重组，此时 label / timeMessage 已是空串；
-                //   必须留住最后一次非空值，否则那行先瞬间消失、只剩空白慢慢收
-                val lastLabel = remember { arrayOf("") }
-                val lastTime = remember { arrayOf("") }
-                if (label.isNotBlank()) lastLabel[0] = label
-                if (courseStatus.timeMessage.isNotBlank()) lastTime[0] = courseStatus.timeMessage
-                val shownLabel = if (label.isNotBlank()) label else lastLabel[0]
-                val shownTime =
-                    if (courseStatus.timeMessage.isNotBlank()) courseStatus.timeMessage else lastTime[0]
-
-                // 第一行只放徽标与倒计时，课名独占整卡宽度；行消隐走 expand/shrink，
-                // 卡片高度始终等于内容高度，不裁内容
-                AnimatedVisibility(
-                    visible = label.isNotBlank() || courseStatus.timeMessage.isNotBlank(),
-                    enter = expandVertically(tween(300, easing = FastOutSlowInEasing)) +
-                        fadeIn(tween(200)),
-                    exit = shrinkVertically(tween(300, easing = FastOutSlowInEasing)) +
-                        fadeOut(tween(140))
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (shownLabel.isNotBlank()) {
-                                StatusBadge(text = shownLabel)
-                            }
-                            if (shownTime.isNotBlank()) {
-                                Text(
-                                    text = shownTime,
-                                    style = countdownStyle,
-                                    fontWeight = FontWeight.Medium,
-                                    color = accent,
-                                    textAlign = TextAlign.End,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                }
-
-                Text(
-                    text = name,
-                    style = nameStyle,
-                    fontWeight = FontWeight.SemiBold,
-                    color = NexioTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                val meta = buildString {
-                    val location = if (showClassroom) active?.classroom.orEmpty() else ""
-                    val teacher = if (showTeacher) active?.teacher.orEmpty() else ""
-                    if (location.isNotBlank()) append(location)
-                    if (location.isNotBlank() && teacher.isNotBlank()) append(" · ")
-                    if (teacher.isNotBlank()) append(teacher)
-                }
-                // 同上：exit 期间 meta 已变空，留住上一次的「教室 · 老师」淡出去
-                val lastMeta = remember { arrayOf("") }
-                if (meta.isNotBlank()) lastMeta[0] = meta
-                val shownMeta = if (meta.isNotBlank()) meta else lastMeta[0]
-                AnimatedVisibility(
-                    visible = meta.isNotBlank(),
-                    enter = expandVertically(tween(300, easing = FastOutSlowInEasing)) +
-                        fadeIn(tween(200)),
-                    exit = shrinkVertically(tween(300, easing = FastOutSlowInEasing)) +
-                        fadeOut(tween(140))
-                ) {
-                    Column {
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = shownMeta,
-                            style = metaStyle,
-                            color = NexioTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { nestedPagerBounds.bounds = it.boundsInRoot() }
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            // 左右各 16dp 让内容自身淡出，不画卡片色，避免玻璃下露出实色
+                            val fade = with(density) { PagerEdgeFade.toPx() }
+                                .coerceAtMost(size.width / 3f) / size.width.coerceAtLeast(1f)
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colorStops = arrayOf(
+                                        0f to Color.Transparent,
+                                        fade * 0.5f to Color.Black.copy(alpha = 0.25f),
+                                        fade to Color.Black,
+                                        1f - fade to Color.Black,
+                                        1f - fade * 0.5f to Color.Black.copy(alpha = 0.25f),
+                                        1f to Color.Transparent,
+                                    ),
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    verticalAlignment = Alignment.Top,
+                    pageSpacing = 32.dp,
+                    beyondViewportPageCount = 1,
+                    userScrollEnabled = pages.size > 1,
+                    key = { index -> pages.getOrNull(index)?.course?.id ?: "empty-$index" },
+                ) { index ->
+                    pages.getOrNull(index)?.let { page ->
+                        CoursePageContent(
+                            page = page,
+                            showClassroom = showClassroom,
+                            showTeacher = showTeacher,
+                            accent = accent,
+                            nameStyle = nameStyle,
+                            metaStyle = metaStyle,
+                            countdownStyle = countdownStyle,
+                            emptyName = if (courses.isEmpty()) {
+                                AssistantStr.noCourseTodayRest()
+                            } else {
+                                AssistantStr.noCourseNow()
+                            },
                         )
                     }
                 }
-
-                // 分隔线同时是进度条：上下各留 RULE_GAP
-                Spacer(modifier = Modifier.height(RULE_GAP))
-                CourseRuleBar(percent = courseStatus.progressPercent)
-                Spacer(modifier = Modifier.height(RULE_GAP))
+                if (pages.size > 1) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        PagerPageIndicator(
+                            pageCount = pages.size,
+                            position = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+                            onSelect = { target ->
+                                pagerScope.launch { pagerState.animateScrollToPage(target) }
+                            },
+                            modifier = Modifier.height(12.dp),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     // 文案会换、行数跟着变：AnimatedContent + clip = false 让高度随字走且不裁
@@ -848,9 +989,7 @@ fun TodayAssistantCard(
                             )
                         }
                     }
-                    // 整行可点 = 天气详情入口。点击区把图标+文字+箭头包在一起，
-                    // 不然只有文字窄条能点，手指按在图标上没反应。
-                    // 「显示天气」关闭时整行不渲染，卡片其余内容照常保留。
+                    // 整行可点 = 天气详情入口。
                     if (showWeather) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

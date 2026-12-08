@@ -11,7 +11,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,10 +25,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -66,39 +67,39 @@ import com.haooz.chedule.data.platform.showToast
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.SwitchStr
 import com.haooz.chedule.ui.components.pageTopExtra
-import com.haooz.chedule.ui.components.text.material.Text as Text
+import com.haooz.chedule.ui.components.text.material.Text
 import com.haooz.chedule.ui.theme.rememberCourseColors
 import com.haooz.chedule.ui.utils.CourseSorting
 import com.haooz.chedule.ui.utils.TransitionLayerSnapshot
 import com.haooz.chedule.ui.utils.isAppDarkTheme
 import com.haooz.chedule.viewmodel.CourseViewModel
 import com.haooz.chedule.viewmodel.courseViewModel
-import com.haooz.softglass.shape.ContinuousRoundedRectangle
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import com.haooz.nexioui.button.ButtonDefaults
+import com.haooz.nexioui.button.FlatTextButton
 import com.haooz.nexioui.card.Card
 import com.haooz.nexioui.card.CardDefaults
 import com.haooz.nexioui.colorpalette.ColorPalette
-import androidx.compose.material3.Icon
-import com.haooz.nexioui.textfield.TextField
-import com.haooz.nexioui.scaffold.Scaffold
-import com.haooz.nexioui.button.FlatTextButton
 import com.haooz.nexioui.icon.NexioIcons
 import com.haooz.nexioui.icon.extended.Add
 import com.haooz.nexioui.icon.extended.Contacts
 import com.haooz.nexioui.icon.extended.Location
+import com.haooz.nexioui.overlaydialog.OverlayDialog
+import com.haooz.nexioui.scaffold.Scaffold
+import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.textfield.TextField
+import com.haooz.nexioui.theme.NexioTheme
 import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
 import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
-import com.haooz.nexioui.overlaydialog.OverlayDialog
+import com.haooz.nexioui.scrolledge.scrollEdge
+import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import com.haooz.softglass.shape.continuousBorder
 import com.haooz.softglass.shape.continuousClip
-import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
-import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.ui.graphics.Color as ComposeColor
 
 @Composable
 fun CourseManageScreen(
@@ -138,6 +139,8 @@ fun CourseManageScreen(
     /** 全局绝对节次号 -> "HH:mm-HH:mm"，用于把同一天内的时段按真实时刻排序 */
     sectionTimes: Map<Int, String> = emptyMap(),
     onDialogVisibilityChanged: (Boolean) -> Unit = {},
+    /** 由外壳持有，滚动中给采样层补录用 */
+    gridState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val courses by viewModel.courses.collectAsState()
@@ -209,7 +212,6 @@ fun CourseManageScreen(
                 modifier = Modifier
                     .fillMaxSize()
             ) {
-                val gridState = rememberLazyStaggeredGridState()
                 val currentOnScrollYChanged by rememberUpdatedState(onScrollYChanged)
                 LaunchedEffect(gridState) {
                     snapshotFlow { gridState.firstVisibleItemScrollOffset }
@@ -271,7 +273,7 @@ fun CourseManageScreen(
                         columns = StaggeredGridCells.Fixed(columnsOverride ?: if (isTablet) 4 else 2),
                         state = gridState,
                         modifier = Modifier.fillMaxSize()
-                            .overScrollVertical()
+                            .scrollEdge(gridState, scrollBehavior)
                             .scrollEndHaptic(
                                 hapticFeedbackType = HapticFeedbackType.TextHandleMove
                             )
@@ -502,7 +504,7 @@ fun CourseManageScreen(
                                             .continuousClip(8.dp)
                                             .background(
                                                 if (isCustomColor) Color(newCourseColor).copy(alpha = if (isDark) 0.22f else 0.16f)
-                                                else if (isDark) ComposeColor(0xFF424242) else ComposeColor(0xFFF0F0F0)
+                                                else if (isDark) ComposeColor.White.copy(alpha = 0.06f) else ComposeColor.Black.copy(alpha = 0.04f)
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -701,8 +703,8 @@ private const val MANAGE_CARD_MAX_CHIPS = 4
  * 卡片内所有「课程色淡底」标记（时段标签、标题行「N 节」徽标）共用的一份 alpha。
  * 两处原来是各自写的常量，暗色下标签 0.24 / 徽标 0.28，看起来不是一个体系 —— 统一成一份。
  */
-private val MANAGE_CARD_TINT_LIGHT = 0.15f
-private val MANAGE_CARD_TINT_DARK = 0.18f
+private const val MANAGE_CARD_TINT_LIGHT = 0.15f
+private const val MANAGE_CARD_TINT_DARK = 0.18f
 
 /** 课程色淡底：亮/暗各一份 alpha，卡上标记统一取这里 */
 @Composable
@@ -759,7 +761,6 @@ private fun SectionChip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CourseManageCard(
     cardLayer: GraphicsLayer,
@@ -782,6 +783,10 @@ private fun CourseManageCard(
     var cardHeight by remember { mutableFloatStateOf(0f) }
     val interactionSource = remember { MutableInteractionSource() }
     val cardBackground = NexioTheme.colorScheme.surface
+    // 内容变了才重录：逐帧离屏录制在滚动/进场动画里会把每张卡多画一遍，
+    // 卡内容只随参数与主题变，组合跑过一轮就说明像素可能变了
+    val recordDirty = remember { booleanArrayOf(true) }
+    SideEffect { recordDirty[0] = true }
 
     Box(
         modifier = Modifier
@@ -807,11 +812,17 @@ private fun CourseManageCard(
             // 隐藏只乘透明度、且留在录制之外：编辑页要重放这张卡的图层，内容不能被抹掉
             .graphicsLayer { alpha = if (isHidden) 0f else 1f }
             .drawWithContent {
-                cardLayer.record {
-                    drawRect(cardBackground)
-                    this@drawWithContent.drawContent()
+                if (recordDirty[0]) {
+                    cardLayer.record {
+                        drawRect(cardBackground)
+                        this@drawWithContent.drawContent()
+                    }
+                    recordDirty[0] = false
+                    drawLayer(cardLayer)
+                } else {
+                    // 没变就直画：省掉一次整卡离屏录制，像素等价
+                    drawContent()
                 }
-                drawLayer(cardLayer)
             }
     ) {
         Card(

@@ -1,5 +1,6 @@
 package com.haooz.chedule.weather
 
+import com.haooz.chedule.i18n.L
 import com.haooz.chedule.data.util.parseJsonArray
 import com.haooz.chedule.data.util.optJsonArray
 import com.haooz.chedule.data.util.optJsonObject
@@ -8,12 +9,8 @@ import com.haooz.chedule.data.util.optString
 /**
  * 小米天气（weatherapi.market.xiaomi.com/wtr-v3）免密钥通道。
  *
- * 免配置腿里**字段最全**的一家：实况（含体感/紫外线）+ 逐时 + 7 天逐日 + AQI
- * + 预警 + 分钟级降水文案。缺点是国内才准、接口随时可能变 —— 所以它只是融合的
- * 一路，不是唯一真相。
- *
- * 城市定位走 `location/city/geo`：给定经纬度反查区县名与 `locationKey`
- * （形如 `weathercn:101010100`，后半段正好是中国天气网的区县码，白拿）。
+ * 免配置源中字段最全：实况、逐时、7 天逐日、AQI、预警、分钟级降水；仅国内准确，作为融合一路而非唯一真相。
+ * 定位走 `location/city/geo`，返回的 `locationKey`（`weathercn:101010100` 形式）后半段即中国天气网区县码。
  */
 internal object XiaomiWeather {
 
@@ -55,7 +52,7 @@ internal object XiaomiWeather {
             WeatherNow(
                 tempC = unitValue(it.optJsonObject("temperature")),
                 feelsLikeC = unitValue(it.optJsonObject("feelsLike")),
-                text = chinaWeatherText(code).ifBlank { if (code.isBlank()) "" else "未知" },
+                text = chinaWeatherText(code).ifBlank { if (code.isBlank()) "" else L("未知", "Unknown", "未知", "未知", "不明")() },
                 humidity = unitValue(it.optJsonObject("humidity"))?.toInt(),
                 pressureHpa = unitValue(it.optJsonObject("pressure"))?.toInt(),
                 windDir = windDirFromDeg(windDeg),

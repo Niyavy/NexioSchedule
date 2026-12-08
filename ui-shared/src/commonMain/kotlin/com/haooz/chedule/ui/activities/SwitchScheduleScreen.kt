@@ -159,21 +159,20 @@ import com.haooz.nexioui.icon.extended.Forward
 import com.haooz.nexioui.icon.extended.MoveFile
 import com.haooz.nexioui.icon.extended.Show
 import com.haooz.nexioui.topappbar.CollapsibleTopAppBar
-import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
 import com.haooz.nexioui.progressiveblurtopbar.ProgressiveBlurTopBar
-import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.topappbar.rememberSharedScrollBehavior
+import com.haooz.nexioui.topappbar.topBarContentTopPadding
 import com.haooz.nexioui.topbarmaterial.rememberTopBarMaterialState
-import com.haooz.nexioui.overlaydialog.LocalOverlayDialogBackdrop
+import com.haooz.nexioui.overlaydialog.overlayDialogBackdrop
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.checkboxpreference.CheckboxLocation
 import com.haooz.nexioui.checkboxpreference.CheckboxPreference
 import com.haooz.nexioui.theme.NexioTheme
 import com.haooz.nexioui.navigationback.NavigationBackHandlerFor
 import com.haooz.nexioui.card.PressFeedbackType
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -192,6 +191,7 @@ private data class SemesterPreviewTarget(
     val sections: Triple<Int, Int, Int>,
 )
 
+@Suppress("MutableCollectionMutableState")
 @Composable
 fun SwitchScheduleScreen(
     onBack: (TransitionLayerSnapshot?, androidx.compose.ui.geometry.Rect?) -> Unit = { _, _ -> },
@@ -230,10 +230,7 @@ fun SwitchScheduleScreen(
     val hapticFeedback = androidx.compose.ui.platform.LocalHapticFeedback.current
     val screenGraphicsLayer = rememberGraphicsLayer()
     val scope = rememberCoroutineScope()
-    // 录制层是否已过期（页面又画过但没重录）。列表**停稳**后补录一次（见下面的
-    // drawWithContent）：退出形变要裁这一层，提前录好 → captureCardLayer() 一帧都不用等。
-    // ⚠ 不能用「非滚动就录」：滚动停下后顶栏材质的 Animatable 还要跑 0.4~0.6s，
-    //    那段时间每帧都画 → 会变成每帧一次整屏离屏渲染。必须等真正停稳。
+    // 录制层是否已过期（图层内容可能已变）。只在内容指纹变化后补录一帧，静止时不打扰绘制。
     val layerStale = remember { booleanArrayOf(true) }
     // 上提到这里：预热要读 isScrollInProgress，draw 修饰符也要读，都在 Box 之前。
     val listState = rememberLazyListState()
@@ -250,6 +247,8 @@ fun SwitchScheduleScreen(
     // 强制录制请求：必须是 state —— 页面静止不重画时，只有写 state 才能保证一定来一帧 draw。
     var recordRequest by remember { mutableIntStateOf(0) }
     val lastRecordedRequest = remember { intArrayOf(-1) }
+    var prewarmRequest by remember { mutableIntStateOf(0) }
+    val lastPrewarmRequest = remember { intArrayOf(-1) }
     var contentRootX by remember { mutableFloatStateOf(0f) }
     var contentRootY by remember { mutableFloatStateOf(0f) }
     suspend fun captureCardLayer(bounds: androidx.compose.ui.geometry.Rect?): TransitionLayerSnapshot? {
@@ -300,12 +299,12 @@ fun SwitchScheduleScreen(
         }
     }
     var scheduleSummaries by remember {
-        mutableStateOf(
-            initialScheduleSummaries?.toMutableMap() ?: mutableMapOf<String, String>()
+        mutableStateOf<MutableMap<String, String>>(
+            initialScheduleSummaries?.toMutableMap() ?: mutableMapOf()
         )
     }
     LaunchedEffect(initialScheduleSummaries) {
-        scheduleSummaries = initialScheduleSummaries?.toMutableMap() ?: mutableMapOf<String, String>()
+        scheduleSummaries = initialScheduleSummaries?.toMutableMap() ?: mutableMapOf()
     }
     // 文件夹：只存「课表名引用」，课表全局顺序仍由 scheduleNames 决定
     var folders by remember { mutableStateOf(repository.getScheduleFolders()) }
@@ -345,6 +344,28 @@ fun SwitchScheduleScreen(
     // —— 学期课表预览（手机端入口）：点课表行右侧「预览」打开 ——
     var previewScheduleName by remember { mutableStateOf<String?>(null) }
 
+    // 内容指纹：这层录的是课表列表本体，像素只随列表数据、当前项/选中态与主题色板变化才补录一帧。
+    // 卡片进场、顶栏收缩等平滑动画不进指纹，否则录制 → contentVersion++ → 顶栏玻璃重采样
+    // → 整树再画 → 再录，页面临空也会按满帧重绘。
+    // 主题色板决定列表底色/文字/勾选色，深浅切换或换配色后不补录会让玻璃里留着旧配色。
+    val recordColorScheme = NexioTheme.colorScheme
+    val recordContentKey = remember(
+        scheduleNames, currentScheduleId, scheduleSummaries, folders,
+        expandedFolderIds, isEditMode, selectedSchedules, selectedFolders,
+        listSettled, recordColorScheme,
+    ) {
+        listOf(
+            scheduleNames, currentScheduleId, scheduleSummaries, folders,
+            expandedFolderIds, isEditMode, selectedSchedules, selectedFolders,
+            listSettled, recordColorScheme,
+        )
+    }
+    // 滚动与甩动期间列表像素逐帧位移，指纹不变也必须持续录制，否则顶栏玻璃折射的是手指按下前的内容；
+    // 停手（含惯性结束）后 isScrollInProgress 归 false 即停录，最后一帧由指纹里的 listSettled 补录。
+    val recordWhileScrolling: () -> Boolean = remember(listState) { { listState.isScrollInProgress } }
+    LaunchedEffect(recordContentKey) {
+        if (!embedded) prewarmRequest++
+    }
     fun closePreview() {
         previewScheduleName = null
     }
@@ -477,12 +498,10 @@ fun SwitchScheduleScreen(
 
     val focusRequester = remember { FocusRequester() }
     val editFocusRequester = remember { FocusRequester() }
-    // 注意：这里不要再挂一个未被消费的 layerBackdrop —— 它会把整页内容每帧额外离屏录制一遍，
-    // 而录制结果没有任何 drawBackdrop 使用，等于白烧一整条渲染管线。
+    // 不挂未被消费的 layerBackdrop：其录制结果无 drawBackdrop 使用，只会每帧额外离屏录制整页。
     val liquidGlassBackdrop = com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop()
-    // 平板切换课表 pane 的左栏：页级 backdrop 只录左半栏，弹窗压在两栏上会一半采空。
-    // 外层（TabletSwitchSchedulePane 注入）录整页两侧，优先用它；手机无外层时回退页级。
-    val dialogBackdrop = LocalOverlayDialogBackdrop.current ?: liquidGlassBackdrop
+    // 弹窗采样层统一由 overlayDialogBackdrop 判：平板左栏宿主提供了整页层就用整页的，手机回退本页。
+    val dialogBackdrop = overlayDialogBackdrop(liquidGlassBackdrop)
     val isTablet = isTabletWidth()
     val tabletHorizontalPadding = if (isTablet) 20.dp else 16.dp
 
@@ -713,17 +732,13 @@ fun SwitchScheduleScreen(
             },
             bottomBar = {
                 var navBarVisible by remember { mutableStateOf(false) }
-                // 滑动选择状态（LiquidGlassDropdownMenu 同款单一状态）
+                // 滑动选择状态（MorphDropdownMenu 同款单一状态）
                 val dragSelect = remember { BottomBarDragSelectState() }
                 // 胶囊水平内边距：既是内容留白，也是滑选格子换算的左缘
                 // （与下方 capsule 的 padding(horizontal = ...) 同一个值，改这里两处一起变）
                 val bottomBarHPadding = 7.dp
                 LaunchedEffect(isEditMode) {
-                    if (isEditMode) {
-                        navBarVisible = true
-                    } else {
-                        navBarVisible = false
-                    }
+                    navBarVisible = isEditMode
                 }
                 
                 AnimatedVisibility(
@@ -1014,7 +1029,7 @@ fun SwitchScheduleScreen(
                     }
                 }
             },
-        ) { paddingValues ->
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1025,31 +1040,38 @@ fun SwitchScheduleScreen(
                         onContentOffset(pos.x, pos.y)
                     }
                     .drawWithContent {
-                        // 静止时常录（退出形变要用这一层，提前录好 = 退出零等待）；
-                        // 滚动中只处理显式强制请求，其余帧标脏不录。
+                        // 只在内容指纹变化（或显式请求）后补录一帧：退出形变要裁这一层，
+                        // 提前录好 = 退出零等待；逐帧录则会把整页离屏渲染拖进每一帧。
                         val forced = lastRecordedRequest[0] != recordRequest
-                        // ⚠ embedded（平板左栏）没有卡片形变、不会调 captureCardLayer，别白白常录。
-                        // 只用「停稳」信号（防抖过），不用 isScrollInProgress —— 见上面的说明。
-                        if (forced || (!embedded && listSettled)) {
+                        val prewarm = !embedded && listSettled &&
+                            lastPrewarmRequest[0] != prewarmRequest
+                        if (forced || prewarm) {
                             screenGraphicsLayer.record {
                                 this@drawWithContent.drawContent()
                             }
                             lastRecordedRequest[0] = recordRequest
+                            lastPrewarmRequest[0] = prewarmRequest
                             layerStale[0] = false
                             drawLayer(screenGraphicsLayer)
                         } else {
-                            layerStale[0] = true
+                            // 有内容还没补录进来（滚动中 / 未停稳）：这层已过期，退出时强制补录
+                            if (lastPrewarmRequest[0] != prewarmRequest) layerStale[0] = true
                             drawContent()
                         }
                     }
                     .then(
                         // 无材质档：玻璃全关，采样录屏层不挂
                         if (AppMaterialSettings.isNoneTier()) Modifier
-                        else Modifier.liquidGlassLayerBackdrop(liquidGlassBackdrop)
+                        else Modifier.liquidGlassLayerBackdrop(
+                            liquidGlassBackdrop,
+                            // 采样源只在内容指纹变化或列表滚动中重录：逐帧录 → contentVersion++ →
+                            // 顶栏玻璃重采样 → 整树再画 → 再录，页面临空也会按满帧重绘（切换形变时与形变抢 GPU）。
+                            recordKey = recordContentKey,
+                            mustRecord = recordWhileScrolling,
+                        )
                     )
             ) {
-                // 注意：这里不要再 collect firstVisibleItemScrollOffset 写 state ——
-                // 那会让整页在滚动时每像素重组一次（listScrollY 之前根本没被读取，纯属白烧）。
+                // 不 collect firstVisibleItemScrollOffset 写 state：会让滚动时整页每像素重组，而 listScrollY 未被读取。
                 if (embedded) {
                     val currentOnScrollYChanged by rememberUpdatedState(onScrollYChanged)
                     LaunchedEffect(listState) {
@@ -1112,22 +1134,20 @@ fun SwitchScheduleScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                            .overScrollVertical()
+                            .scrollEdge(listState, scrollBehavior)
                             .scrollEndHaptic(
                                 hapticFeedbackType = HapticFeedbackType.TextHandleMove
                             )
-                            // 内嵌没有手机式折叠顶栏，collapsibleTopInset/nestedScroll 会干扰列表滚动
+                            // 内嵌没有手机式折叠顶栏，折叠让位与 nestedScroll 会干扰列表滚动
                             .then(
                                 if (embedded) Modifier
-                                else Modifier
-                                    .collapsibleTopInset(scrollBehavior)
-                                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                                else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
                             ),
                         contentPadding = PaddingValues(
                             start = tabletHorizontalPadding,
                             end = tabletHorizontalPadding,
-                            top = contentTopPadding
-                                ?: (paddingValues.calculateTopPadding() + CollapsibleTopAppBarDefaults.CollapsedHeight - 70.dp),
+                            // 顶栏在本页 Scaffold 里，按「状态栏 + 顶栏高」算，不用 paddingValues
+                            top = contentTopPadding ?: topBarContentTopPadding(scrollBehavior),
                             bottom = 60.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1951,7 +1971,7 @@ private class BottomBarItemEntry {
 }
 
 /**
- * 底栏滑动选择状态，与 `LiquidGlassDropdownMenu` 的跟手滑选同款单一状态设计：
+ * 底栏滑动选择状态，与 `MorphDropdownMenu` 的跟手滑选同款单一状态设计：
  * 按下即命中 → 逐帧改命中 → 松手执行；点按 = 滑动距离为 0 的滑选，共用同一条路径。
  * 因此条目上不能再挂 detectTapGestures/clickable：两个手势状态互相抢事件会跳状态
  * （无障碍改走 semantics onClick）。

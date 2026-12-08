@@ -39,26 +39,32 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.haooz.chedule.data.model.Course
+import com.haooz.chedule.data.model.deriveWeekFields
 import com.haooz.chedule.data.model.truncateNote
 import com.haooz.chedule.data.platform.randomUuidV4
 import com.haooz.chedule.data.platform.showToast
+import com.haooz.chedule.data.repo.CourseConflictHint
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.CourseEditStr
 import com.haooz.chedule.i18n.NoteStr
+import com.haooz.chedule.i18n.SchedStr
 import com.haooz.nexioui.iconbutton.IconButton
 import com.haooz.nexioui.cardexpand.CardExpand
 import com.haooz.chedule.ui.components.CardReveal
+import com.haooz.chedule.ui.components.CardRevealSpec
 import com.haooz.chedule.ui.components.WeekRangeSelectGrid
 import com.haooz.chedule.ui.components.text.material.Text as Text
 import com.haooz.chedule.ui.utils.isAppDarkTheme
 import com.haooz.chedule.ui.utils.rememberImeDismiss
 import com.haooz.chedule.ui.utils.rememberOpenKey
 import com.haooz.softglass.backdrop.GlassBackdrop
+import kotlinx.coroutines.delay
 import kotlin.time.Clock
 import com.haooz.nexioui.button.ButtonDefaults
 import com.haooz.nexioui.card.Card
 import com.haooz.nexioui.card.CardDefaults
 import com.haooz.nexioui.checkbox.Checkbox
+import com.haooz.nexioui.checkbox.CheckboxDefaults
 import com.haooz.nexioui.nativetextfield.NativeTextField
 import com.haooz.nexioui.numberpicker.NumberPicker
 import com.haooz.nexioui.button.FlatTextButton
@@ -77,8 +83,8 @@ import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.softglass.shape.continuousClip
 import com.haooz.chedule.ui.components.sheetContentBottomInset
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 @Composable
 fun AddEditCourseBottomSheet(
@@ -88,14 +94,15 @@ fun AddEditCourseBottomSheet(
     onDismissRequest: () -> Unit,
     onConfirm: (Course) -> Unit,
     editCourse: Course? = null,
-    getOccupiedWeeks: (dayOfWeek: Int, startSection: Int, endSection: Int, excludeIds: List<String>, startTime: String?, endTime: String?) -> Set<Int> = { _, _, _, _, _, _ -> emptySet() },
+    getConflictHints: (dayOfWeek: Int, startSection: Int, endSection: Int, weeks: Set<Int>, excludeIds: Set<String>, startTime: String?, endTime: String?) -> List<CourseConflictHint> = { _, _, _, _, _, _, _ -> emptyList() },
     sectionTimes: Map<Int, String> = emptyMap(),
+    /** 学期总周数：周次网格按它生成，不能用固定 20 格 */
+    totalWeeks: Int = 20,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     // 弹窗要关的时候先收键盘：键盘托在关闭动画上会残留到下一个界面。
     // 输入框是 AndroidView 里的原生 EditText，Compose 侧清不掉它的焦点，交给平台实现。
     val dismissKeyboard = rememberImeDismiss()
-    val totalWeeks = 20
     val totalSections = 12
     // 二级弹窗在弹窗作用域外读不到 LocalSheetContentBackdrop，用非快照 holder 接收
     val sheetContentBackdropHolder = remember { BackdropHolder() }
@@ -110,7 +117,7 @@ fun AddEditCourseBottomSheet(
     val defaultTeacher = latestCourse?.teacher ?: ""
 
     // 地点 / 教师用 MutableState 直接交给输入行自己读：本组合作用域**不读**它们，
-    // 于是每敲一个字只重组那一行，不会把 4 张卡 + 20 格周次整片重来（见 SheetTextFieldRow）
+    // 于是每敲一个字只重组那一行，不会把 4 张卡 + 整片周次格子重来（见 SheetTextFieldRow）
     val classroomState = remember(openKey) {
         mutableStateOf(editCourse?.classroom ?: defaultClassroom)
     }
@@ -164,19 +171,6 @@ fun AddEditCourseBottomSheet(
         }
     }
 
-    var currentOccupiedWeeks by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    // 必须带上 editCourse?.id：按 id 排除自身，编辑对象变化而星期/节次相同时缺此 key 会误判自身周次为占用
-    LaunchedEffect(dayOfWeek, startSection, endSection, isCustomTime, customStartTime, customEndTime, editCourse?.id) {
-        currentOccupiedWeeks = getOccupiedWeeks(
-            dayOfWeek,
-            startSection,
-            endSection,
-            editCourse?.let { listOf(it.id) } ?: emptyList(),
-            if (isCustomTime) customStartTime.ifBlank { null } else null,
-            if (isCustomTime) customEndTime.ifBlank { null } else null
-        )
-    }
-
     val selectedWeeks = remember(openKey) {
         mutableStateSetOf<Int>().apply {
             if (editCourse != null) {
@@ -195,60 +189,77 @@ fun AddEditCourseBottomSheet(
         }
     }
 
-    LaunchedEffect(currentOccupiedWeeks) {
-        selectedWeeks.removeAll(currentOccupiedWeeks)
+    // 提示只在「选中的周次」里找重叠：没选就不提示，选了才逐条写明撞在第几周
+    var conflictHints by remember { mutableStateOf<List<CourseConflictHint>>(emptyList()) }
+    LaunchedEffect(
+        dayOfWeek,
+        startSection,
+        endSection,
+        isCustomTime,
+        customStartTime,
+        customEndTime,
+        editCourse?.id,
+        selectedWeeks.toSet(),
+    ) {
+        conflictHints = getConflictHints(
+            dayOfWeek,
+            startSection,
+            endSection,
+            selectedWeeks.toSet(),
+            editCourse?.let { setOf(it.id) } ?: emptySet(),
+            if (isCustomTime) customStartTime.ifBlank { null } else null,
+            if (isCustomTime) customEndTime.ifBlank { null } else null
+        )
     }
 
     val allWeeks = remember(totalWeeks) { (1..totalWeeks).toList() }
     val oddWeeks = remember(allWeeks) { allWeeks.filter { it % 2 == 1 } }
     val evenWeeks = remember(allWeeks) { allWeeks.filter { it % 2 == 0 } }
 
-    val selectableWeeks =
-        remember(allWeeks, currentOccupiedWeeks) { allWeeks.filter { it !in currentOccupiedWeeks } }
-    val selectableOddWeeks = remember(selectableWeeks) { selectableWeeks.filter { it % 2 == 1 } }
-    val selectableEvenWeeks = remember(selectableWeeks) { selectableWeeks.filter { it % 2 == 0 } }
-
     val allSelectableSelected =
-        selectableWeeks.isNotEmpty() && selectableWeeks.all { it in selectedWeeks }
-    val allSelectableOddSelected = selectableOddWeeks.all { it in selectedWeeks }
-    val allSelectableEvenSelected = selectableEvenWeeks.all { it in selectedWeeks }
-    val someSelectableOddSelected = selectableOddWeeks.any { it in selectedWeeks }
-    val someSelectableEvenSelected = selectableEvenWeeks.any { it in selectedWeeks }
+        allWeeks.isNotEmpty() && allWeeks.all { it in selectedWeeks }
+    val allSelectableOddSelected = oddWeeks.all { it in selectedWeeks }
+    val allSelectableEvenSelected = evenWeeks.all { it in selectedWeeks }
+    val someSelectableOddSelected = oddWeeks.any { it in selectedWeeks }
+    val someSelectableEvenSelected = evenWeeks.any { it in selectedWeeks }
     val isDark = isAppDarkTheme()
     val isTablet = isTabletWidth()
 
-    // 4 张卡共用一套配色，别各建一次。卡底色莫奈下取 surfaceContainerHigh（比 sheet 底亮一档，
-    // 与 DayColumn 待放格同一套）；非莫奈保持原硬编码。
+    // CardReveal 入场只改透明度/模糊、不改尺寸，采样层尺寸检查兜不住，入场期间必须逐帧补录
+    var contentRevealing by remember(openKey) { mutableStateOf(false) }
+    LaunchedEffect(show, openKey) {
+        contentRevealing = false
+        if (!show) return@LaunchedEffect
+        contentRevealing = true
+        delay(
+            CardRevealSpec.START_DELAY_MILLIS +
+                3 * CardRevealSpec.STEP_DELAY_MILLIS +
+                CardRevealSpec.ENTER_MILLIS
+        )
+        contentRevealing = false
+    }
+
+    // 4 张卡共用一套配色，别各建一次；与所有 bottom sheet 卡片统一。
     val sheetCardColors = CardDefaults.defaultColors(
-        color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-        else if (isAppDarkTheme()) Color(0xFF303030) else Color(0xFFFFFFFF),
+        color = if (!NexioTheme.isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF484848).copy(alpha = 0.5f),
         contentColor = NexioTheme.colorScheme.onSurface
     )
+    // checkbox 未选中底色与分段滑块 idleColor 同步的半透明材质态。
+    val sheetCheckboxColors = CheckboxDefaults.colors(
+        uncheckedBackgroundColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f),
+        disabledUncheckedBackgroundColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f),
+    )
 
-    val hasOccupiedOddWeeks =
-        remember(selectableOddWeeks, oddWeeks) { selectableOddWeeks.size != oddWeeks.size }
-    val hasOccupiedEvenWeeks =
-        remember(selectableEvenWeeks, evenWeeks) { selectableEvenWeeks.size != evenWeeks.size }
+    val conflictHintText = conflictHints.joinToString("\n") { hint ->
+        SchedStr.overlapHint(hint.courseName, hint.weeks.sorted().joinToString("、"))
+    }
 
     val onConfirmClick: () -> Unit = {
         hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
         if (selectedWeeks.isNotEmpty()) {
-            val sortedWeeks = selectedWeeks.sorted()
-            val minWeek = sortedWeeks.first()
-            val maxWeek = sortedWeeks.last()
-            val allWeeksInRange = (minWeek..maxWeek).toSet()
-            val oddWeeksInRange = allWeeksInRange.filter { it % 2 == 1 }.toSet()
-            val evenWeeksInRange = allWeeksInRange.filter { it % 2 == 0 }.toSet()
-
-            val weekType = when {
-                selectedWeeks.toSet() == allWeeksInRange -> Course.WEEK_TYPE_ALL
-                selectedWeeks.toSet() == oddWeeksInRange -> Course.WEEK_TYPE_ODD
-                selectedWeeks.toSet() == evenWeeksInRange -> Course.WEEK_TYPE_EVEN
-                else -> Course.WEEK_TYPE_ALL
-            }
-
-            val isContiguous = selectedWeeks.size == (maxWeek - minWeek + 1)
-            val weeksToSave = if (isContiguous) emptyList() else sortedWeeks
+            val minWeek = selectedWeeks.minOrNull()!!
+            val maxWeek = selectedWeeks.maxOrNull()!!
+            val (weekType, weeksToSave) = deriveWeekFields(selectedWeeks.toSet())
 
             // 备注框写的是「所有周」那条。只要文本变了就视为「重设全部周备注」——
             // 详情弹窗里按周写过的单周备注一并清掉，否则改完这里某些周还是旧文案，
@@ -289,7 +300,7 @@ fun AddEditCourseBottomSheet(
             onConfirm(course)
             onDismissRequest()
         } else {
-            // 一节课都没选就点确定：以前是静默不动（看起来像点了没反应）
+            // 一节课都没选就点确定时给出提示，而非静默不动。
             showToast(CourseEditStr.selectWeeksFirst())
         }
     }
@@ -325,6 +336,7 @@ fun AddEditCourseBottomSheet(
         )
     }
 
+    val contentScroll = rememberScrollState()
     val sheetContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier
@@ -333,11 +345,11 @@ fun AddEditCourseBottomSheet(
                     if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                     else Modifier
                 )
-                .overScrollVertical()
+                .scrollEdge(contentScroll)
                 .scrollEndHaptic(
                     hapticFeedbackType = HapticFeedbackType.TextHandleMove
                 )
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(contentScroll)
                 .padding(start = 16.dp, end = 16.dp)
                 .sheetContentBottomInset(isTablet),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -401,6 +413,7 @@ fun AddEditCourseBottomSheet(
                         Checkbox(
                             state = if (isCustomTime) ToggleableState.On else ToggleableState.Off,
                             onClick = { isCustomTime = !isCustomTime },
+                            colors = sheetCheckboxColors,
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -417,9 +430,8 @@ fun AddEditCourseBottomSheet(
                         for (day in 1..7) {
                             val isSelected = day == dayOfWeek
                             val bgColor = if (isSelected) NexioTheme.colorScheme.primary
-                                // 未选中格子底：莫奈下 surfaceContainerHighest（比分组卡再亮一档）
-                                else if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHighest
-                                else if (isDark) Color(0xFF363636) else Color(0xFFF2F2F2)
+                                // 未选中格子底：与分段滑块 idleColor 同步的半透明材质态
+                                else if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
                             // 选中格文字：primary 底上的对色取 onPrimary（莫奈下 primary 亮度不定，
                             // 死白对比可能不足）；非莫奈时 onPrimary 即白，行为不变
                             val textColor = if (isSelected) NexioTheme.colorScheme.onPrimary
@@ -546,10 +558,11 @@ fun AddEditCourseBottomSheet(
                                                 selectedWeeks.clear()
                                             } else {
                                                 selectedWeeks.clear()
-                                                selectedWeeks.addAll(selectableWeeks)
+                                                selectedWeeks.addAll(allWeeks)
                                             }
                                         }
                                     },
+                                    colors = sheetCheckboxColors,
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
@@ -565,7 +578,7 @@ fun AddEditCourseBottomSheet(
                                 Checkbox(
                                     state = when {
                                         hasMixedSelection -> ToggleableState.Off
-                                        allSelectableOddSelected && !hasOccupiedOddWeeks -> ToggleableState.On
+                                        allSelectableOddSelected -> ToggleableState.On
                                         someSelectableOddSelected -> ToggleableState.Indeterminate
                                         else -> ToggleableState.Off
                                     },
@@ -573,15 +586,16 @@ fun AddEditCourseBottomSheet(
                                         {
                                             if (hasMixedSelection) {
                                                 selectedWeeks.clear()
-                                                selectedWeeks.addAll(selectableOddWeeks)
+                                                selectedWeeks.addAll(oddWeeks)
                                             } else if (allSelectableOddSelected) {
                                                 selectedWeeks.clear()
                                             } else {
                                                 selectedWeeks.clear()
-                                                selectedWeeks.addAll(selectableOddWeeks)
+                                                selectedWeeks.addAll(oddWeeks)
                                             }
                                         }
                                     },
+                                    colors = sheetCheckboxColors,
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
@@ -597,7 +611,7 @@ fun AddEditCourseBottomSheet(
                                 Checkbox(
                                     state = when {
                                         hasMixedSelection -> ToggleableState.Off
-                                        allSelectableEvenSelected && !hasOccupiedEvenWeeks -> ToggleableState.On
+                                        allSelectableEvenSelected -> ToggleableState.On
                                         someSelectableEvenSelected -> ToggleableState.Indeterminate
                                         else -> ToggleableState.Off
                                     },
@@ -605,15 +619,16 @@ fun AddEditCourseBottomSheet(
                                         {
                                             if (hasMixedSelection) {
                                                 selectedWeeks.clear()
-                                                selectedWeeks.addAll(selectableEvenWeeks)
+                                                selectedWeeks.addAll(evenWeeks)
                                             } else if (allSelectableEvenSelected) {
                                                 selectedWeeks.clear()
                                             } else {
                                                 selectedWeeks.clear()
-                                                selectedWeeks.addAll(selectableEvenWeeks)
+                                                selectedWeeks.addAll(evenWeeks)
                                             }
                                         }
                                     },
+                                    colors = sheetCheckboxColors,
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
@@ -631,7 +646,6 @@ fun AddEditCourseBottomSheet(
                     WeekRangeSelectGrid(
                         totalWeeks = totalWeeks,
                         selectedWeeks = selectedWeeks.toSet(),
-                        occupiedWeeks = currentOccupiedWeeks,
                         enabled = !noDaySelected,
                         isDark = isDark,
                         onToggleWeek = { week ->
@@ -644,9 +658,45 @@ fun AddEditCourseBottomSheet(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (conflictHintText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = conflictHintText,
+                            fontSize = 12.sp,
+                            color = NexioTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
                 }
             }
             }
+        }
+    }
+
+    // 影响内容的表单状态（输入框除外：组合期读会让整张表逐字重组，改在绘制期比对）
+    val selectedWeekSet = selectedWeeks.toSet()
+    val contentRecordKey = remember(
+        dayOfWeek, startSection, endSection, isCustomTime, customStartTime, customEndTime,
+        selectedWeekSet, conflictHintText, isDark,
+    ) {
+        listOf(
+            dayOfWeek, startSection, endSection, isCustomTime, customStartTime, customEndTime,
+            selectedWeekSet, conflictHintText, isDark,
+        )
+    }
+    val lastInputs = remember(openKey) { arrayOf("", "", "") }
+    val contentMustRecord: () -> Boolean = remember(contentScroll, lastInputs) {
+        {
+            val classroom = classroomState.value
+            val teacher = teacherState.value
+            val note = noteState.value
+            val inputsChanged = classroom != lastInputs[0] ||
+                teacher != lastInputs[1] || note != lastInputs[2]
+            if (inputsChanged) {
+                lastInputs[0] = classroom
+                lastInputs[1] = teacher
+                lastInputs[2] = note
+            }
+            inputsChanged || contentRevealing || contentScroll.isScrollInProgress
         }
     }
 
@@ -657,6 +707,7 @@ fun AddEditCourseBottomSheet(
             dimBackground = true,
             onDismissRequest = onDismissRequest,
             onSheetContentBackdropCreated = { sheetContentBackdropHolder.value = it },
+            liquidGlassBackdrop = liquidGlassBackdrop,
             startAction = startAction,
             endAction = endAction,
         ) {
@@ -669,8 +720,11 @@ fun AddEditCourseBottomSheet(
             dimBackground = true,
             onDismissRequest = onDismissRequest,
             onSheetContentBackdropCreated = { sheetContentBackdropHolder.value = it },
+            liquidGlassBackdrop = liquidGlassBackdrop,
             startAction = startAction,
             endAction = endAction,
+            contentRecordKey = contentRecordKey,
+            contentMustRecord = contentMustRecord,
         ) {
             sheetContent()
         }
@@ -838,7 +892,7 @@ fun AddEditCourseBottomSheet(
  * 一行「标签 + 原生输入框」。
  *
  * 文本状态由 [state] 持有、**只在这里读**：父级组合期不订阅它，敲字只重组这一行，
- * 不会带动整张弹窗（4 张卡 + 20 格周次）一起重来。
+ * 不会带动整张弹窗（4 张卡 + 整片周次格子）一起重来。
  */
 @Composable
 private fun SheetTextFieldRow(

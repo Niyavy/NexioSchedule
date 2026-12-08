@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
@@ -44,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.haooz.chedule.data.appearance.AppearanceConfig
+import com.haooz.chedule.data.model.AgendaItem
 import com.haooz.chedule.data.model.Course
 import com.haooz.chedule.data.platform.NoopUpdateController
 import com.haooz.chedule.data.platform.Notice
@@ -86,6 +87,9 @@ import com.haooz.chedule.data.platform.showToast
 import com.haooz.chedule.data.repo.CourseRepository
 import com.haooz.chedule.i18n.ChromeStr
 import com.haooz.chedule.i18n.CommonStr
+import com.haooz.chedule.i18n.SchedStr
+import com.haooz.chedule.ui.screens.CourseExpandRequest
+import com.haooz.chedule.ui.screens.ExpandAxisMode
 import com.haooz.chedule.ui.activities.classschedule.AppMinuteClock
 import com.haooz.chedule.ui.activities.classschedule.LandRippleSpec
 import com.haooz.chedule.ui.activities.classschedule.LocalAppMinuteClock
@@ -95,9 +99,11 @@ import com.haooz.chedule.ui.activities.classschedule.SchedulePageChrome
 import com.haooz.chedule.ui.activities.classschedule.ScheduleViewMode
 import com.haooz.chedule.ui.activities.classschedule.millisUntilNextMinute
 import com.haooz.chedule.ui.activities.classschedule.nowMinuteOfDay
+import com.haooz.chedule.ui.activities.today.TodayCardCornerRadius
 import com.haooz.chedule.ui.activities.today.TodayPageChrome
 import com.haooz.chedule.ui.activities.today.TodayScreen
 import com.haooz.chedule.ui.components.HorizontalPageSwitch
+import com.haooz.chedule.ui.components.PageSwitchState
 import com.haooz.chedule.ui.components.SoftGlassSurface
 import com.haooz.chedule.ui.components.WALLPAPER_BRIGHTNESS_SETTLE_MS
 import com.haooz.chedule.ui.components.BackToNowFloatingButton
@@ -116,14 +122,21 @@ import com.haooz.chedule.ui.components.tabletNavRailStartPadding
 import com.haooz.chedule.ui.navigation.AppRoute
 import com.haooz.chedule.ui.navigation.LocalAppRouter
 import com.haooz.chedule.ui.navigation.LocalMainLayerRedrawSignal
-import com.haooz.chedule.ui.screens.AddCourseDialog
 import com.haooz.chedule.ui.screens.ShiftScheduleScreen
 import com.haooz.chedule.ui.screens.TabletCourseManagePane
 import com.haooz.chedule.ui.screens.TabletSwitchSchedulePane
+import com.haooz.chedule.ui.screens.buildExpandCardChain
+import com.haooz.chedule.ui.screens.toExpandCourse
 import com.haooz.chedule.ui.theme.AppNexioTheme
 import com.haooz.chedule.ui.theme.rememberAppThemeColors
 import com.haooz.chedule.ui.utils.AppMaterialSettings
+import com.haooz.chedule.ui.utils.CourseCardSource
 import com.haooz.chedule.ui.utils.FeatureLog
+import com.haooz.chedule.ui.utils.LocalCourseCardCaptures
+import com.haooz.chedule.ui.utils.captureCourseCards
+import com.haooz.chedule.ui.utils.courseCardLayerOrder
+import com.haooz.chedule.ui.utils.courseCardRects
+import com.haooz.chedule.ui.utils.rememberCourseCardCaptures
 import com.haooz.chedule.ui.utils.LocalForcedDarkTheme
 import com.haooz.chedule.ui.utils.LocalHostNavigation
 import com.haooz.chedule.ui.utils.LocalNativeTopBarHost
@@ -149,7 +162,6 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.datetime.Clock
 import com.haooz.nexioui.button.ButtonDefaults
 import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults.CollapsedHeight
 import com.haooz.nexioui.numberpicker.NumberPicker
@@ -161,18 +173,14 @@ import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.theme.NexioTheme
 import com.haooz.nexioui.overscroll.LocalOverScrollState
 
-/** 其余弹窗：退场动画（最长约 320ms）播完再摘采样层，那时屏幕上已经没有它的玻璃了 */
+/** 其余弹窗退场动画最长约 320ms；延迟 420ms 摘采样层，那时屏幕上已无玻璃 */
 private const val OVERLAY_GLASS_RELEASE_DELAY_MS = 420L
 
 /**
- * 课表主界面的「主内容层」：整屏 Box（模糊 / 裁切 / 快照录制）+ Scaffold + 各 tab 页。
- *
- * 层级自下而上固定为：共享壁纸层 → 各页内容层 → 底栏 → 页面顶栏。顶栏与菜单画在各自的
- * 页面内部，跟着页面一起平移；只有壁纸是屏幕坐标的静态底图。
- *
- * 参数只放外壳算好的局部值，其余一律走 [CourseScheduleAppState]（函数体内 `with(state)`）。
- * 注意：这里读的很多是 state 的**普通字段**，它们不参与订阅，靠外壳重组把新值带下来 ——
- * 所以不要把这段拆成「参数只有 state」的独立 composable，那样会被跳过、页面不再更新。
+ * 主内容层：整屏 Box（模糊/裁切/快照录制）+ Scaffold + 各页内容。
+ * 层级自下而上：共享壁纸 → 页面内容（顶栏/菜单在页面内随页平移）→ 底栏 → 侧栏/弹窗宿主。
+ * 参数只放外壳算好的局部值，其余走 [CourseScheduleAppState]；多为普通字段、靠外壳重组带新值，
+ * 因此不能拆成只传 state 的独立 composable。
  */
 @Composable
 internal fun CourseScheduleAppMainContent(
@@ -189,26 +197,54 @@ internal fun CourseScheduleAppMainContent(
 ) {
     with(state) {
         val density = densityProvider
+        // 顶栏横滑切主 tab：手机端主 tab 是自绘平移（swipeEnabled = false）
+        // 主界面风格：沉浸模式收起底部导航，设置入口挪进右上角菜单。
+        // 只管手机端——平板是左侧 rail，导航和设置入口都不在这条链上。
+        val mainUiStyle by settingsViewModel.mainUiStyle.collectAsState()
+        val immersiveUi = mainUiStyle == "沉浸" && navBarStyle != "rail"
+        // 沉浸模式没有底栏圆钮，morph 缺起点；设置直接走路由
+        // 在设置页里切到沉浸模式：底栏没了，返回不能再缩回旧圆钮。
+        // 清掉起点矩形让 morph 走「无卡片边界」分支；背景快照本身不含圆钮，保留。
+        LaunchedEffect(immersiveUi) {
+            if (immersiveUi && settingsMorphActive) {
+                settingsButtonRect = null
+                settingsCardSnapshot = null
+            }
+        }
+        val immersiveRouter = LocalAppRouter.current
+        val openSettingsEntry: () -> Unit = {
+            if (immersiveUi) immersiveRouter.navigate(AppRoute.Settings) else openSettingsMorph()
+        }
+        val mainTabSwipe: PageSwitchState? =
+            if (useVerticalMainPager || isShiftMode || mainPagerPageCount <= 1) {
+                null
+            } else {
+                mainTabSwitchState
+            }
+        val onMainTabSwipeEnd: (Int) -> Unit = { target ->
+            if (selectedTab != target) selectedTab = target
+        }
+        // 每张课程卡的真实屏幕位置（course.id -> Rect）
+        val courseCardCaptures = rememberCourseCardCaptures()
+        val expandGeneration = remember { intArrayOf(0) }
+        // 展开叠着的一摞要按真实时间判重叠（课程与日程混算）
+        val currentSectionTimes by settingsViewModel.sectionTimes.collectAsState()
+        // 网格卡片的实际圆角（与 CourseCard 内的算法一致）
+        val cardCornerRadiusDp =
+            (displayAppearance.cardCornerRadius * if (isTablet) 1.3f else 1f).dp
         // ── 采样源 ────────────────────────────────────────────────────────────
-        // 柔光采样源由外壳统一创建（见 rememberScheduleGlassSurface）：网格卡片、分界带、
-        // 落点遮罩与长按/交换浮层共用同一个实例，玻璃参数不可能漂移。
-        // 卡片玻璃在各自 draw 里按窗口坐标采样壁纸，而祖先层「只平移、不重绘子树」时
-        // positionInWindow() 变了却没人重画 —— 玻璃就贴着旧像素走（贴纸感 / 错位）。
-        // 滚动 / 翻页 / 侧栏伸缩逐帧订阅；二级页转场是整层平移，卡片要相对不动，
-        // 只在转场结束、主界面归位后由 mainLayerRedraw() 补一帧重采样。
         val mainLayerRedraw = LocalMainLayerRedrawSignal.current
         val tabGlassRedraw: () -> Unit = remember(mainTabPosition, mainLayerRedraw) {
             {
-                // 主 tab pager 整体平移
+                // 主 tab pager 平移与落定页
                 mainTabPosition.offsetFraction
-                // 落定页变化：翻页结束时补一帧重采样
                 mainTabPosition.currentPage
                 todayPageState.settledPage
                 weekPageState.settledPage
-                // pad 侧栏展开 / 收起：页内留白在 layout 期插值，卡片跟着横移
+                // 侧栏展开/收起：页内留白在 layout 期插值，卡片跟着横移
                 TabletNavSideState.expanded
                 TabletNavSideState.expandProgress.floatValue
-                // 退出二级页、整层归位后补一帧；转场过程中它不变，卡片玻璃不会自己漂
+                // 退出二级页归位后补一帧；转场中信号不变，卡片不会自己漂
                 mainLayerRedraw()
             }
         }
@@ -218,7 +254,7 @@ internal fun CourseScheduleAppMainContent(
             if (AppMaterialSettings.isNoneTier()) Modifier
             else Modifier.layerBackdrop(backdrop, liquidGlassRecordKey, liquidGlassMustRecord)
 
-        /** 调课 / 覆盖 / 粘贴后，原位置露出的非本周课程淡入放大。 */
+        /** 调课/保留两节/粘贴后，原位置露出的非本周课程淡入放大 */
         fun flashAnimateIn(ids: Set<String>) {
             animateInCourseIds = ids
             coroutineScope.launch {
@@ -227,19 +263,127 @@ internal fun CourseScheduleAppMainContent(
             }
         }
 
-        // 连贯动画期间下层的实时模糊半径（dp）：长按菜单优先，其次详情 morph；与宿主侧口径一致
-        fun currentDetailBlurDp(): Float =
+        /** 今日页与课表页共用的展开请求：截图、锚点和绘制序必须来自同一来源。 */
+        suspend fun expandCourseCards(
+            courses: List<Course>,
+            anchor: Rect,
+            week: Int,
+            sourceLayerOrder: List<String>,
+            sourceCornerRadius: Dp,
+            axisMode: ExpandAxisMode,
+            sourceTag: CourseCardSource,
+        ) {
+            val generation = ++expandGeneration[0]
+            // 这一摞里可能混着日程合成的卡：按 id 认回去，详情按日程渲染
+            val agendas = courses.mapNotNull { card ->
+                viewModel.agendaItems.value.firstOrNull { it.id == card.id }?.let { card.id to it }
+            }.toMap()
+            val ids = courses.map { it.id }
+            val shots = captureCourseCards(courseCardCaptures, ids, anchor, sourceTag)
+            if (generation != expandGeneration[0]) return
+            val sourceAnchors = courseCardRects(courseCardCaptures, ids, anchor, sourceTag)
+            expandedCardRequest = CourseExpandRequest(
+                courses = courses,
+                anchor = anchor,
+                viewingWeek = week,
+                sourceAnchors = sourceAnchors,
+                cardShots = shots,
+                // 层级完全照搬源界面的绘制序：展开就是「刚才看到的那一叠」原样摊开，
+                // 不因为点了哪张就把它提到最上面。
+                sourceLayerOrder = courseCardLayerOrder(
+                    courseCardCaptures, ids, anchor, sourceTag, sourceLayerOrder,
+                ),
+                sourceCornerRadius = sourceCornerRadius,
+                axisMode = axisMode,
+                cardContentAlignment = displayAppearance.cardContentAlignment,
+                agendas = agendas,
+            )
+        }
+
+        /** 日程卡展开：与课程同一套形变浮层 */
+        suspend fun expandAgendaCard(
+            item: AgendaItem,
+            anchor: Rect,
+            week: Int,
+            sourceCornerRadius: Dp,
+            axisMode: ExpandAxisMode,
+            sourceTag: CourseCardSource,
+        ) {
+            val generation = ++expandGeneration[0]
+            // 兜底：宿主没给当天课程表时，至少把同一天重叠的日程摊开
+            val target = item.toExpandCourse(week)
+            val chain = buildExpandCardChain(
+                target = target,
+                courses = emptyList(),
+                agenda = viewModel.agendaItems.value.filter { it.date == item.date },
+                week = week,
+                sectionTimes = currentSectionTimes,
+            )
+            val courses = chain.courses
+            val ids = courses.map { it.id }
+            val shots = captureCourseCards(courseCardCaptures, ids, anchor, sourceTag)
+            if (generation != expandGeneration[0]) return
+            val sourceAnchors = courseCardRects(courseCardCaptures, ids, anchor, sourceTag)
+            expandedCardRequest = CourseExpandRequest(
+                courses = courses,
+                anchor = anchor,
+                viewingWeek = week,
+                sourceAnchors = sourceAnchors,
+                cardShots = shots,
+                sourceLayerOrder = chain.sourceOrder,
+                sourceCornerRadius = sourceCornerRadius,
+                axisMode = axisMode,
+                cardContentAlignment = displayAppearance.cardContentAlignment,
+                agendas = courses.mapNotNull { card ->
+                    viewModel.agendaItems.value.firstOrNull { it.id == card.id }?.let { card.id to it }
+                }.toMap(),
+            )
+        }
+
+        /** 展开期间要藏起来的源卡 id */
+        val sourceHideIds = expandedCardRequest
+            ?.sourceAnchors
+            ?.filter { (_, rect) -> rect.width > 0f && rect.height > 0f }
+            ?.keys
+            ?: emptySet()
+        var lateHideIds by remember { mutableStateOf(emptySet<String>()) }
+        LaunchedEffect(sourceHideIds) {
+            if (sourceHideIds.isEmpty()) {
+                lateHideIds = emptySet()
+            } else {
+                withFrameNanos { }
+                lateHideIds = sourceHideIds
+            }
+        }
+        /** 展开：比请求晚一帧 关闭：**必须同帧生效**/
+        val hiddenSourceIds = if (sourceHideIds.isEmpty()) emptySet() else lateHideIds
+
+
+        // 下层实时模糊半径（dp）：长按菜单优先，其次设置页/展开 morph；与宿主口径一致
+        fun currentBackdropBlurDp(): Float =
             if (shortcutMenuBlurRadius.value > 0.01f) shortcutMenuBlurRadius.value
-            // 宿主已自己压一层系统 material（iOS）：主内容不再叠第二层。
-            // 长按菜单不走宿主，仍在上面那支里自糊。
+            // 宿主已压系统 material（iOS）时不叠第二层；长按菜单不走宿主，仍走上面那支
             else if (hostNavigation?.ownsDetailBackdropBlur == true) 0f
-            // 详情背景已由快照层自己模糊
-            else if (detailBackgroundSnapshot != null) 0f
+            // 快照层已自己模糊
+            else if (settingsBackgroundSnapshot != null) 0f
             else managePageBlurRadius.value
 
-        // 顶栏/底栏那两层采样层的重录谓词。⚠️ 不能复用 liquidGlassMustRecord：那份闭包里
-        // 带着 rail 强制续录的帧计数与自己的比较状态，两个节点各调一次会把计数双倍扣掉。
-        // 这两层只跟滚动 + nav 几何，自己另起一份追踪器。
+        LaunchedEffect(mainTabPosition.currentPage, weekPageState.currentPage, todayPageState.currentPage) {
+            expandGeneration[0]++
+            expandedCardRequest = null
+        }
+        LaunchedEffect(expandedCardRequest == null) {
+            // 展开时由浮层按形变进度逐帧推半径（见 onProgress）；这里只管
+            // 被动关闭（切页、外部置空）时的兜底复位。
+            if (expandedCardRequest == null) {
+                managePageBlurRadius.animateTo(
+                    0f,
+                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+
+        // 顶栏/底栏层用独立追踪器：复用主追踪器会双倍扣减 rail 续录帧计数
         val chromeBarNavSampling = remember { TabletNavSamplingTracker() }
         val chromeBarMustRecord = remember(
             scheduleScrollState,
@@ -258,7 +402,7 @@ internal fun CourseScheduleAppMainContent(
             }
         }
 
-        // 只认「几何变换」：主内容层要不要挂离屏合成、要不要按圆角裁切，全看这里。
+        // 是否需要给主内容层挂离屏合成/圆角裁切，只看几何变换
         val mainLayerNeeded by remember {
             derivedStateOf {
                 isCustomizeExiting ||
@@ -266,8 +410,7 @@ internal fun CourseScheduleAppMainContent(
                         showSwitchSchedule ||
                         showCustomizePage ||
                         shortcutMenuBlurRadius.value > 0.01f ||
-                        // 宿主接管页面级模糊时，这个半径不会再产生 renderEffect，
-                        // 别为它白开一层全屏离屏合成
+                        // 宿主接管模糊时该半径不产生 renderEffect，别为此白开全屏离屏层
                         (managePageBlurRadius.value > 0.01f &&
                                 hostNavigation?.ownsDetailBackdropBlur != true) ||
                         cutoutMainScale.value != 1f ||
@@ -281,17 +424,16 @@ internal fun CourseScheduleAppMainContent(
                 .then(
                     if (mainLayerNeeded) {
                         Modifier.graphicsLayer {
-                            val blurAnim = currentDetailBlurDp()
-                            // renderEffect 需要 Android 12+，低版本退化为无模糊
+                            val blurAnim = currentBackdropBlurDp()
+                            // Android 12+ 才支持 renderEffect，低版本退化为无模糊
                             renderEffect = if (blurAnim > 0.01f && isRenderEffectSupported()) {
-                                // 不能用 `blurAnim * density`：外层同名 Density 局部量会遮蔽隐式 receiver
+                                // 外层同名 Density 会遮蔽隐式 receiver，不能用 blurAnim * density
                                 val blurPx = blurAnim.dp.toPx()
-                                // 同 Modifier.blur 的 Clamp 边界处理
                                 BlurEffect(null, blurPx, blurPx, TileMode.Clamp)
                             } else null
                             val exitScale = if (isCustomizeExiting) customizeExitScale.value else 1f
                             val cutoutScale = cutoutMainScale.value
-                            // 开洞时由 cutoutScale 控制；进出场统一由快照覆盖层处理，避免叠加闪烁
+                            // 退出搭配页且开洞激活时只用 cutoutScale；否则叠加退出缩放，避免闪烁
                             val effectiveScale = if (isCustomizeExiting && isWindowCutoutActive) {
                                 cutoutScale
                             } else {
@@ -305,13 +447,13 @@ internal fun CourseScheduleAppMainContent(
                                 ((sheetScale - 0.65f) / (1f - 0.65f)).coerceIn(0f, 1f)
                             val contentOffsetY = sheetOffsetY.value * (1f - sheetScaleProg)
                             translationY = contentOffsetY
-                            // 同一个 graphicsLayer 块在**绘制阶段**跑
+                            // graphicsLayer 块在绘制阶段执行，顺手把位移推给宿主
                             pushCutoutChromeOffset((contentOffsetY / density.density).toDouble())
                             if (isCustomizeExiting) {
                                 transformOrigin = TransformOrigin(0.5f, 0.58f)
                             }
                             if (isWindowCutoutActive) {
-                                // 使用 CustomizeScheduleScreen 传回的裁剪中心比例，保证两者完全对齐
+                                // 裁剪中心比例由搭配页传回，保证两层完全对齐
                                 transformOrigin = TransformOrigin(cutoutCenterXRatio, cutoutCenterYRatio)
                             }
                         }
@@ -342,11 +484,14 @@ internal fun CourseScheduleAppMainContent(
                 )
                 .then(
                     Modifier.drawWithContent {
-                        // 逐帧把页面级模糊半径推给宿主（iOS 原生 chrome 与弹窗层不在主内容模糊层内）
-                        hostNavigation?.updateDetailBackgroundBlur(managePageBlurRadius.value)
-                        // 详情背景快照层已整块盖住主内容，动画期间不再绘制整棵主内容树，
-                        // 省掉每帧页面重录 + 玻璃重采样
-                        if (detailBackgroundSnapshot != null) return@drawWithContent
+                        // 逐帧把模糊半径推给宿主（iOS 原生 chrome 与弹窗层不在本层内）
+                        hostNavigation?.updateDetailBackgroundBlur(
+                            maxOf(managePageBlurRadius.value, settingsPageBlurRadius.value)
+                        )
+                        // 快照层已盖住主内容，动画期间跳过整棵树的重绘与玻璃重采样
+                        if (settingsBackgroundSnapshot != null) {
+                            return@drawWithContent
+                        }
                         if (showSwitchSchedule &&
                             !switchPreparingLayer &&
                             mainSnapshotRequester.lastRecordedToken == mainSnapshotToken
@@ -377,9 +522,25 @@ internal fun CourseScheduleAppMainContent(
             ).asPaddingValues().calculateLeftPadding(LocalLayoutDirection.current)
             // 右侧避让量：右下角竖排的原生 tab bar 占的空间（折叠屏 iPhone 折叠态）。
             val titleEndPadding = (hostNav?.rightSafeAreaInset ?: 0.0).toFloat().dp
-            // 右上角两颗按钮的唯一发布点：今日页与课程表页各一组，跟着主 pager 平移。
-            // 读 pager 的位移只在这个小函数里，重组范围不外溢到整页。
+            // 原生右上角按钮的唯一发布点：今日/课表各一组，跟随主 pager 平移；
+            // 按钮位移只在这里读，重组不外溢到整页
             val nativeBarHost = LocalNativeTopBarHost.current
+            if (hostNav != null) {
+                SideEffect {
+                    hostNav.scheduleViewIsTimeline = scheduleViewMode == ScheduleViewMode.TIMELINE
+                    hostNav.todayViewIsTimeline = todayViewMode == TodayViewMode.TIMELINE
+                    hostNav.onScheduleViewModeChange = { isTimeline ->
+                        applyScheduleViewMode(
+                            if (isTimeline) ScheduleViewMode.TIMELINE else ScheduleViewMode.WEEK
+                        )
+                    }
+                    hostNav.onTodayViewModeChange = { isTimeline ->
+                        applyTodayViewMode(
+                            if (isTimeline) TodayViewMode.TIMELINE else TodayViewMode.WEEK
+                        )
+                    }
+                }
+            }
             if (nativeBarHost?.ownsTopRight == true) {
                 val nativeBarRouter = LocalAppRouter.current
                 PublishNativeTopBarButtons(
@@ -396,17 +557,18 @@ internal fun CourseScheduleAppMainContent(
                     },
                     titleEndPadding = titleEndPadding,
                     onSwitchSchedule = { openScheduleLibrary() },
-                    onJumpWeek = { viewModel.showJumpWeekDialog() },
-                    onJumpToDate = { todayJumpToDateTrigger++ },
+                    onScheduleViewTimeline = { hostNav?.onScheduleViewModeChange?.invoke(it) },
+                    onTodayViewTimeline = { hostNav?.onTodayViewModeChange?.invoke(it) },
                     onCourseManage = { nativeBarRouter.navigate(AppRoute.CourseManage) },
                     onEnterCustomize = enterCustomizePage,
                 )
             }
-            // 底栏语义发布点：和顶栏一样放在 Scaffold **之外**。
-            // 宿主接管时 Scaffold 的 bottomBar 槽里只有一个空 Box（ScheduleBottomBar 根本不组合），
-            // 把发布写进那个分支等于一次都不发 —— 宿主拿不到状态就是整条不画。
+            // 底栏语义发布点同样在 Scaffold 之外：宿主接管时 bottomBar 槽只是空 Box，
+            // 写进那个分支等于一次都不发，宿主拿不到状态就整条不画。
             val nativeBottomBarHost = LocalNativeBottomBarHost.current
-            if (nativeBottomBarHost?.ownsBottomBar == true && navBarStyle != "rail" && !nativeBottomBar) {
+            if (nativeBottomBarHost?.ownsBottomBar == true && navBarStyle != "rail" &&
+                !nativeBottomBar && !immersiveUi
+            ) {
                 val nativeBottomBarRouter = LocalAppRouter.current
                 PublishNativeBottomBar(
                     host = nativeBottomBarHost,
@@ -416,18 +578,14 @@ internal fun CourseScheduleAppMainContent(
                     onOpenSettings = { nativeBottomBarRouter.navigate(AppRoute.Settings) },
                 )
             }
-            // 底栏那层录制**按需挂载**：只有真的有浮层在采「比底栏更高一层」的采样层时
-            // 才挂上，否则滚动帧里会白白多录一条全宽条带。
-            // 顶栏已经下放到各页面内、随内容层一起录制，这里不再单独挂条带。
-            // ⚠️ Scaffold 先组 popup → 底栏，**最后**才组 content，所以这里要读的
-            // 开关不能是 content 槽里的局部量（那时底栏已经组完了）。
-            // 这两个 collectAsState 因此提前到 Scaffold 之外订阅。
+            // 底栏层按需挂载：有浮层采「比底栏更高一层」时才挂，否则滚动帧白录一条全宽条带。
+            // 顶栏已下放到页面内随内容层录制，这里不再单独挂。
+            // 这些开关提前到 Scaffold 之外订阅：Scaffold 最后才组 content，那时底栏已组完。
             val showJumpWeekDialog by viewModel.showJumpWeekDialog.collectAsState()
             val showAddDialog by viewModel.showAddDialog.collectAsState()
             var notice by remember { mutableStateOf<Notice?>(null) }
             var updateDialogShowing by remember { mutableStateOf(false) }
-            // 今日页的「跳转日期」弹窗状态在页内：必须上报到这一层，
-            // 底栏采样层才会为它挂上，弹窗才采得到底栏。
+            // 今日页「跳转日期」弹窗状态在页内，需上报到这里才会挂底栏采样层
             var todayDatePickerShowing by remember { mutableStateOf(false) }
             val otherGlassWanted = showJumpWeekDialog ||
                 showAddDialog ||
@@ -435,11 +593,11 @@ internal fun CourseScheduleAppMainContent(
                 sharedFileIntent != null ||
                 showDeleteConfirmDialog ||
                 showPasteRangeDialog ||
-                showRescheduleConflictDialog ||
                 updateDialogShowing ||
-                todayDatePickerShowing
-            // 其余弹窗一路：退场动画播完屏幕上已经没有它的玻璃了，
-            // 什么时候摘都看不见，按固定延时摘即可
+                todayDatePickerShowing ||
+                // 展开大卡的玻璃采最上层（含底栏），展开期间要挂底栏采样层。
+                expandedCardRequest != null
+            // 其余弹窗退场后屏幕上已无玻璃，按固定延时摘采样层即可
             var otherGlassActive by remember { mutableStateOf(otherGlassWanted) }
             if (otherGlassWanted && !otherGlassActive) otherGlassActive = true
             LaunchedEffect(otherGlassWanted) {
@@ -447,34 +605,47 @@ internal fun CourseScheduleAppMainContent(
                 delay(OVERLAY_GLASS_RELEASE_DELAY_MS.milliseconds)
                 otherGlassActive = false
             }
-            // 无材质档：玻璃全关，底栏采样加层不挂
-            // 「更多」菜单已经在页面内、采的是「壁纸 + 本页内容」的组合层，
-            // 不再需要为了它挂底栏那一层。
+            // 无材质档不挂底栏加层；「更多」菜单采的是页面内组合层，也不需要它
             val overlayGlassActive = otherGlassActive && !AppMaterialSettings.isNoneTier()
+            // 添加课程弹窗采整屏（含顶栏/底栏）：只在它显示期间挂全屏采样层，退场延时内保留。
+            var addCourseGlassActive by remember { mutableStateOf(showAddDialog) }
+            if (showAddDialog && !addCourseGlassActive) addCourseGlassActive = true
+            LaunchedEffect(showAddDialog) {
+                if (showAddDialog) return@LaunchedEffect
+                delay(OVERLAY_GLASS_RELEASE_DELAY_MS.milliseconds)
+                addCourseGlassActive = false
+            }
             val scaffoldContent = @Composable {
                 Scaffold(
                     modifier = Modifier
-                        .consumeWindowInsets(PaddingValues(top = nativeBarInset)),
+                        .consumeWindowInsets(PaddingValues(top = nativeBarInset))
+                        .then(
+                            if (addCourseGlassActive && !AppMaterialSettings.isNoneTier()) {
+                                Modifier.layerBackdrop(
+                                    fullScreenBackdrop,
+                                    recordKey = liquidGlassRecordKey,
+                                    mustRecord = liquidGlassMustRecord,
+                                )
+                            } else Modifier
+                        ),
                     bottomBar = {
-                        // 平板导航在叠层；这里不占 Scaffold bottomBar，避免全屏挡住内容滚动
-                        if (navBarStyle != "rail" && !nativeBottomBar) {
+                        // 平板导航在叠层；这里不占 Scaffold bottomBar，避免全屏挡住内容滚动。
+                        // 沉浸模式整条不渲染，Scaffold 自动不留底部空位。
+                        if (navBarStyle != "rail" && !nativeBottomBar && !immersiveUi) {
                             if (LocalNativeBottomBarHost.current?.ownsBottomBar == true) {
-                                // 宿主画底栏（ArkUI 在 Compose 之外）：这里只留同高空位，
-                                // 否则内容会一直铺到屏幕最底、最后一行被底栏盖住。
-                                // 语义在上面那条 PublishNativeBottomBar 里发，这里一个像素都不画。
+                                // 宿主画底栏（ArkUI）：这里只留同高空位，否则最后一行会被盖住；
+                                // 语义由上面的 PublishNativeBottomBar 发布，这里不画任何像素。
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(scheduleBottomBarHeight())
                                 )
                             } else {
-                                // 底栏再录一层：弹窗层的玻璃（下拉菜单 / OverlayDialog）要采到它。
-                                // 只在真有浮层在采时挂——没挂时 backdrop.layerCoordinates 恒 null，
-                                // 组合采样自动退化成「只有内容」那一层，即收起态的行为。
+                                // 底栏单独录一层供弹窗玻璃采样；没挂时 layerCoordinates 为 null，
+                                // 组合采样自动退化成「只有内容」，即收起态。
                                 Box(
                                     modifier = if (overlayGlassActive) {
-                                        // 底栏层必须用自己那份 mustRecord：liquidGlassMustRecord
-                                        // 带强制续录帧计数，两个节点共用会双倍扣减。
+                                        // 用独立的 mustRecord：共用主谓词会双倍扣减续录帧计数
                                         Modifier.layerBackdrop(
                                             backdrop = bottomBarSampleBackdrop,
                                             recordKey = liquidGlassRecordKey,
@@ -489,25 +660,62 @@ internal fun CourseScheduleAppMainContent(
                                         isShiftMode = isShiftMode,
                                         selectedTab = selectedTab,
                                         onTabSelected = onMainTabSelected,
-                                        // 设置是二级页：只压栈，不切 pager
-                                        onOpenSettings = { router.navigate(AppRoute.Settings) },
+                                        // 设置临时改为从圆钮 morph 进全屏页，不再走路由滑动
+                                        onOpenSettings = { openSettingsMorph() },
+                                        onSettingsBounds = { settingsButtonRect = it },
+                                        hideSettingsButton = settingsButtonHidden,
                                         liquidGlassBackdrop = chromeBackdrop,
                                     )
                                 }
                             }
                         }
                     },
-                    // 「更多」按钮/下拉菜单已在各页面内组合，随页面一起平移；
-                    // 这里只剩弹窗宿主，保持弹窗始终盖在页面顶栏 / 底栏之上。
-                    popupHost = { NexioPopupHost() }
+                    // 弹层宿主：侧栏排在 NexioPopupHost 之前，弹窗及蒙层才能盖住侧栏
+                    popupHost = {
+                        if (navBarStyle == "rail") {
+                            // 与底栏共用切页状态机：平板转场、连点打断、位置兜底都在里面
+                            val onTabletTabSelected: (Int) -> Unit = onMainTabSelected
+                            LiquidNavigationRail(
+                                selectedTab = selectedTab,
+                                onTabSelected = onTabletTabSelected,
+                                backdrop = chromeBackdrop,
+                                isShiftMode = isShiftMode,
+                                // 侧栏遮罩圆角由宿主注入（同一份 px）
+                                screenCornerRadiusPx = screenCornerRadius.maxRadius,
+                                onSidebarExpandedChange = {
+                                    TabletNavSideState.expanded = it
+                                },
+                                showBackToNow = !isShiftMode &&
+                                        !showCustomizePage &&
+                                        !showSwitchSchedule &&
+                                        !isWindowCutoutActive &&
+                                        !shortcutMenuVisible &&
+                                        !floatingCardVisible &&
+                                        when (selectedTab) {
+                                            0 -> !todayIsToday
+                                            1 -> !isViewingCurrentWeek
+                                            else -> false
+                                        },
+                                onBackToNow = {
+                                    if (selectedTab == 0) {
+                                        scrollToTodayTrigger++
+                                    } else {
+                                        coroutineScope.launch { jumpToWeek(currentWeek) }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = startInsetDp),
+                            )
+                        }
+                        NexioPopupHost()
+                    }
                 ) {
-                    // 详情 morph 期间底下的真实源卡片必须继续画
-                    // 不门控 combinations.isEmpty()：网格只依赖 viewModel，与壁纸加载解耦
-                    // 不在这里录整页：整页会把页面内顶栏/菜单也录进去，形成循环采样；
-                    // 内容由各页面自己的内容层录制，壁纸单独一层，外层只做组合采样。
+                    // 详情 morph 时源卡片继续画；网格只依赖 VM，不门控壁纸加载。
+                    // 整页录制会把顶栏/菜单也录进去形成循环采样：内容由各页自己录，壁纸独占一层。
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // 共享壁纸层：铺满全屏（含侧栏下），与 rail 让位无关，侧栏伸缩时像素不动。
-                        // 壁纸任何切页都钉死不动：课程表→设置靠「圆角设置卡片滑过来盖住壁纸」。
+                        // 共享壁纸层铺满全屏（含侧栏下），切页时钉死不动：
+                        // 设置页靠不透明圆角面滑过来盖住它。
                         val sharedWallpaperBitmap =
                             if (showCustomizePage && !isWindowCutoutActive) originalWallpaperBitmap
                             else wallpaperBitmap
@@ -517,7 +725,7 @@ internal fun CourseScheduleAppMainContent(
                         val sharedWallpaperScale =
                             if (showCustomizePage && !isWindowCutoutActive) originalWallpaperScale
                             else wallpaperScale
-                        // 可见性用 derivedStateOf：pager 每帧变 offset 时不重组父层/HorizontalPager
+                        // derivedStateOf：pager 每帧改 offset 时不重组父层
                         val showSharedWallpaperLayer by remember(
                             isShiftMode,
                             sharedWallpaperBitmap,
@@ -533,29 +741,22 @@ internal fun CourseScheduleAppMainContent(
                                 }
                                 val page = mainTabPosition.currentPage
                                 val off = abs(mainTabPosition.offsetFraction)
-                                // 平板：壁纸层全程可见。侧栏常驻且玻璃采的就是这一层，
-                                // 只要有一页不铺壁纸，侧栏就会采到空白（表现成深色块）。
-                                // 手机：今日/课表页铺壁纸，切回主页面时随滑动提前铺上。
-                                val onMainPage = if (navBarStyle == "rail") {
-                                    true
-                                } else {
-                                    page != 2 || off > 0.01f
-                                }
+                                // 平板全程可见：侧栏玻璃采的就是这层，缺页会采到空白（深色块）；
+                                // 手机在今日/课表页铺，切回时随滑动提前铺上。
+                                val onMainPage = navBarStyle == "rail" || page != 2 || off > 0.01f
                                 !isShiftMode && sharedWallpaperBitmap != null && onMainPage
                             }
                         }
                         if (showSharedWallpaperLayer && sharedWallpaperBitmap != null) {
-                            // 全屏垫背景色 + 裁切：页滑走露出的空隙由背景色/壁纸垫住（侧栏下始终有内容，不出漏）
+                            // 页滑走露出的空隙由背景色垫住，侧栏下不出漏
                             val wallpaperPadColor =
                                 NexioTheme.colorScheme.surface
-                            // 亮度滑杆拖动中壁纸自身靠 ColorFilter 即时变亮（跟手），但壁纸层的
-                            // backdrop 录制供玻璃采样——不能每 tick 全屏重录。防抖到停手后再补一帧，
-                            // 与 SoftGlassSurface 卡片玻璃同一口径、同一常量。
+                            // 亮度滑杆靠 ColorFilter 跟手变亮；卡片玻璃走 shader 采样增益实时跟手，这里只防抖壁纸录制层
                             val brightness = displayAppearance.wallpaperBrightness
                             var settledBrightness by remember { mutableFloatStateOf(brightness) }
                             LaunchedEffect(brightness) {
                                 if (settledBrightness == brightness) return@LaunchedEffect
-                                delay(WALLPAPER_BRIGHTNESS_SETTLE_MS)
+                                delay(WALLPAPER_BRIGHTNESS_SETTLE_MS.milliseconds)
                                 settledBrightness = brightness
                             }
                             // 壁纸层只跟壁纸自身状态走；页面平移/切页不该让它重录
@@ -575,19 +776,37 @@ internal fun CourseScheduleAppMainContent(
                                 key = 31 * key + wallpaperPadColor.value.toLong().hashCode()
                                 key
                             }
+                            // 换/删壁纸后：壁纸层补录几帧（解码与布局可能晚一帧到），
+                            // 录完再让顶栏糊层重建采样。否则顶栏会一直画着那份空样本 ——
+                            // 表现就是「顶部渐变模糊消失」，重启应用才恢复。
+                            val wallpaperForceFrames = remember { intArrayOf(0) }
+                            val wallpaperMustRecord: () -> Boolean = remember {
+                                {
+                                    val f = wallpaperForceFrames[0]
+                                    if (f > 0) wallpaperForceFrames[0] = f - 1
+                                    f > 0
+                                }
+                            }
+                            LaunchedEffect(wallpaperLayerRecordKey) {
+                                wallpaperForceFrames[0] = 12
+                                railForceRecordFrames[0] = 12
+                                delay(360.milliseconds)
+                                railBlurResampleEpoch.intValue++
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(wallpaperPadColor)
                                     .clipToBounds()
                                     .then(
-                                        // 无材质档：玻璃全关，壁纸层不需要录；壁纸直接画
+                                        // 无材质档壁纸层不录，直接画
                                         if (AppMaterialSettings.isNoneTier()) {
                                             Modifier
                                         } else {
                                             Modifier.layerBackdrop(
                                                 backdrop = wallpaperBackdrop,
                                                 recordKey = wallpaperLayerRecordKey,
+                                                mustRecord = wallpaperMustRecord,
                                             )
                                         }
                                     )
@@ -637,10 +856,8 @@ internal fun CourseScheduleAppMainContent(
                                             val s = maxOf(sharedWallpaperScale, sharedMinScale)
                                             scaleX = s
                                             scaleY = s
-                                            // 缩放/平移裁在自身 bounds 内，避免突出课程表页画进侧栏
-                                            clip = true
-                                            // 只用用户自己设的偏移：切页时壁纸是静止底图，
-                                            // 设置页以不透明面从它上面滑过来盖住
+                                            clip = true // 裁在自身 bounds 内，避免画进侧栏
+                                            // 切页时壁纸静止，设置页以不透明面滑过来盖住
                                             translationX = sharedWallpaperOffset.x
                                             translationY = sharedWallpaperOffset.y
                                             renderEffect = sharedBlurEffect
@@ -652,7 +869,7 @@ internal fun CourseScheduleAppMainContent(
                         }
 
                         Box(modifier = Modifier.fillMaxSize()) {
-                            // 课表页与排班页共用同一套顶栏参数，只有内容层 / 主题 / 模式不同。
+                            // 课表页与排班页共用顶栏参数，只有内容/主题/模式不同
                             @Composable
                             fun scheduleChrome(
                                 contentBackdrop: LayerBackdrop,
@@ -690,8 +907,8 @@ internal fun CourseScheduleAppMainContent(
                                 contentMustRecord = liquidGlassMustRecord,
                             )
 
-                            // 主 tab 仅由底栏 / 侧栏点击切换，关闭用户手势翻页；方向跟原生宿主 / 平板 rail 一致。
-                            // pager 不做整体内缩（折叠屏 iPhone 折叠态右下角是竖排原生 tab bar）
+                            // 主 tab 只由底栏/侧栏点击切换，关闭手势翻页；方向与原生宿主/rail 一致。
+                            // pager 不整体内缩：避让交给各页，折叠屏 iPhone 右下角是竖排原生 tab bar
                             val pageRightInset = (hostNav?.rightSafeAreaInset ?: 0.0).toFloat().dp
                             val pageInsetModifier = if (pageRightInset > 0.dp) {
                                 Modifier.padding(end = pageRightInset)
@@ -715,35 +932,71 @@ internal fun CourseScheduleAppMainContent(
                                 if (!isShiftMode) {
                                     when (page) {
                                         0 -> {
-                                            // 内容避让右侧栏；页面背景（共享壁纸）仍然铺到屏幕边缘
+                                            // 内容避让右侧安全区；壁纸/页面背景仍铺到屏幕边缘
                                             Box(Modifier.fillMaxSize().then(pageInsetModifier)) {
-                                                // 今日页主题预先固定，切 tab 不跟着 chrome 闪一帧
+                                                // 今日页主题预先固定，切 tab 不闪一帧
                                                 val todayForced =
                                                     if (captureThemeActive) captureThemeIsDark else todayPageForcedDark
                                                 val todayDark = todayForced ?: appSettingDark
                                                 val todayThemeColors =
                                                     rememberAppThemeColors(isDark = todayDark)
                                                 AppNexioTheme(colors = todayThemeColors) {
-                                                    CompositionLocalProvider(LocalForcedDarkTheme provides todayForced) {
+                                                    CompositionLocalProvider(
+                                                        LocalForcedDarkTheme provides todayForced,
+                                                        LocalCourseCardCaptures provides courseCardCaptures,
+                                                    ) {
                                                         val todayPageRouter = LocalAppRouter.current
                                                         TodayScreen(
                                                             viewModel = viewModel,
                                                             settingsViewModel = settingsViewModel,
-                                                            hiddenCourseIds = hiddenCourseIds,
+                                                            mainTabSwipe = mainTabSwipe,
+                                                            onMainTabSwipeEnd = onMainTabSwipeEnd,
+                                                            immersive = immersiveUi,
+                                                            onOpenSettings = openSettingsEntry,
+                                                            courseCardCaptures = courseCardCaptures,
                                                             holidayDataTick = resumeCount,
-                                                            onCourseClick = { c, l, t, w, h, layer, hideId, week ->
-                                                                openCourseDetail(
-                                                                    courses = c,
-                                                                    cardLeft = l,
-                                                                    cardTop = t,
-                                                                    cardWidth = w,
-                                                                    cardHeight = h,
-                                                                    cardLayer = layer,
-                                                                    fromToday = true,
-                                                                    courseIdToHide = hideId,
-                                                                    targetWeek = week,
-                                                                )
+                                                            onCourseExpand = { courses, anchor, week, sourceLayerOrder ->
+                                                                coroutineScope.launch {
+                                                                    expandCourseCards(
+                                                                        courses, anchor, week, sourceLayerOrder,
+                                                                        // 今日页时间轴已复用课表页 CourseCard，圆角跟着同一份外观设置
+                                                                        // （含平板 ×1.3），形变起点才对得上卡面。
+                                                                        sourceCornerRadius =
+                                                                            if (todayViewMode == TodayViewMode.TIMELINE) {
+                                                                                cardCornerRadiusDp
+                                                                            } else {
+                                                                                TodayCardCornerRadius
+                                                                            },
+                                                                        axisMode = if (todayViewMode == TodayViewMode.TIMELINE) {
+                                                                            ExpandAxisMode.TIMELINE
+                                                                        } else {
+                                                                            ExpandAxisMode.SECTION
+                                                                        },
+                                                                        sourceTag = CourseCardSource.Today,
+                                                                    )
+                                                                }
                                                             },
+                                                            onAgendaExpand = { item, anchor, week ->
+                                                                coroutineScope.launch {
+                                                                    expandAgendaCard(
+                                                                        item, anchor, week,
+                                                                        sourceCornerRadius =
+                                                                            if (todayViewMode == TodayViewMode.TIMELINE) {
+                                                                                cardCornerRadiusDp
+                                                                            } else {
+                                                                                TodayCardCornerRadius
+                                                                            },
+                                                                        axisMode =
+                                                                            if (todayViewMode == TodayViewMode.TIMELINE) {
+                                                                                ExpandAxisMode.TIMELINE
+                                                                            } else {
+                                                                                ExpandAxisMode.SECTION
+                                                                            },
+                                                                        sourceTag = CourseCardSource.Today,
+                                                                    )
+                                                                }
+                                                            },
+                                                            expandedCourseIds = hiddenSourceIds,
                                                             pageState = todayPageState,
                                                             jumpNeighbor = todayJumpNeighbor,
                                                             navBarStyle = navBarStyle,
@@ -766,6 +1019,7 @@ internal fun CourseScheduleAppMainContent(
                                                             useSharedWallpaper = !isShiftMode && wallpaperBitmap != null,
                                                             softGlassSurface = softGlassSurface,
                                                             tabRedraw = tabGlassRedraw,
+                                                            appearance = displayAppearance,
                                                             cardSurfaceAlpha = displayAppearance.cardSurfaceAlpha,
                                                             // 这个参数只给「跳转日期」弹窗用：弹窗要采到底栏，
                                                             // 必须用含底栏的组合层，而不是本页内容层。
@@ -801,6 +1055,14 @@ internal fun CourseScheduleAppMainContent(
                                                                 onCourseManage = {
                                                                     todayPageRouter.navigate(AppRoute.CourseManage)
                                                                 },
+                                                                onViewModeChange = { mode ->
+                                                                    applyTodayViewMode(
+                                                                        when (mode) {
+                                                                            ScheduleViewMode.WEEK -> TodayViewMode.WEEK
+                                                                            ScheduleViewMode.TIMELINE -> TodayViewMode.TIMELINE
+                                                                        }
+                                                                    )
+                                                                },
                                                                 titleEndPadding = titleEndPadding,
                                                                 blurResampleKey = railBlurResampleEpoch.intValue,
                                                                 blurSampleTrack = tabletNavExpandSampleTrack,
@@ -814,7 +1076,7 @@ internal fun CourseScheduleAppMainContent(
                                         }
 
                                         1 -> {
-                                            // 内容避让右侧栏；壁纸/页面背景仍然铺到屏幕边缘
+                                            // 内容避让右侧安全区；壁纸/页面背景仍铺到屏幕边缘
                                             Box(Modifier.fillMaxSize().then(pageInsetModifier)) {
                                                 val scheduleForced =
                                                     if (captureThemeActive) captureThemeIsDark else wallpaperForcedDark
@@ -822,7 +1084,10 @@ internal fun CourseScheduleAppMainContent(
                                                 val scheduleThemeColors =
                                                     rememberAppThemeColors(isDark = scheduleDark)
                                                 AppNexioTheme(colors = scheduleThemeColors) {
-                                                    CompositionLocalProvider(LocalForcedDarkTheme provides scheduleForced) {
+                                                    CompositionLocalProvider(
+                                                        LocalForcedDarkTheme provides scheduleForced,
+                                                        LocalCourseCardCaptures provides courseCardCaptures,
+                                                    ) {
                                                         CompositionLocalProvider(
                                                             LocalLandRipple provides LandRippleSpec(
                                                                 center = landRippleCenter,
@@ -834,25 +1099,46 @@ internal fun CourseScheduleAppMainContent(
                                                                 viewModel = viewModel,
                                                                 settingsViewModel = settingsViewModel,
                                                                 pageState = weekPageState,
+                                                                mainTabSwipe = mainTabSwipe,
+                                                                onMainTabSwipeEnd = onMainTabSwipeEnd,
+                                                                immersive = immersiveUi,
+                                                                onOpenSettings = openSettingsEntry,
                                                                 scheduleViewMode = scheduleViewMode,
+                                                                onScheduleViewModeChange = { applyScheduleViewMode(it) },
                                                                 // 顶栏与内容共用同一份越界状态（顶栏材质判据需要）
                                                                 overScrollState = mainOverScrollState,
                                                                 jumpNeighbor = weekJumpNeighbor,
-                                                                hiddenCourseIds = hiddenCourseIds,
                                                                 draggingCourseSlots = draggingCourseSlots,
-                                                                onCourseClick = { c, l, t, w, h, layer, hideId, week ->
-                                                                    openCourseDetail(
-                                                                        courses = c,
-                                                                        cardLeft = l,
-                                                                        cardTop = t,
-                                                                        cardWidth = w,
-                                                                        cardHeight = h,
-                                                                        cardLayer = layer,
-                                                                        fromToday = false,
-                                                                        courseIdToHide = hideId,
-                                                                        targetWeek = week,
-                                                                    )
+                                                                onCourseExpand = { courses, anchor, week, sourceLayerOrder ->
+                                                                    coroutineScope.launch {
+                                                                        expandCourseCards(
+                                                                            courses, anchor, week, sourceLayerOrder,
+                                                                            sourceCornerRadius = cardCornerRadiusDp,
+                                                                            axisMode = if (scheduleViewMode == ScheduleViewMode.TIMELINE) {
+                                                                                ExpandAxisMode.TIMELINE
+                                                                            } else {
+                                                                                ExpandAxisMode.SECTION
+                                                                            },
+                                                                            sourceTag = CourseCardSource.Schedule,
+                                                                        )
+                                                                    }
                                                                 },
+                                                                onAgendaExpand = { item, anchor, week ->
+                                                                    coroutineScope.launch {
+                                                                        expandAgendaCard(
+                                                                            item, anchor, week,
+                                                                            sourceCornerRadius = cardCornerRadiusDp,
+                                                                            axisMode =
+                                                                                if (scheduleViewMode == ScheduleViewMode.TIMELINE) {
+                                                                                    ExpandAxisMode.TIMELINE
+                                                                                } else {
+                                                                                    ExpandAxisMode.SECTION
+                                                                                },
+                                                                            sourceTag = CourseCardSource.Schedule,
+                                                                        )
+                                                                    }
+                                                                },
+                                                                expandedCourseIds = hiddenSourceIds,
                                                                 onEmptyLongPress = { day, section, centerX, cellTopY, width, _, addDay, addWeek ->
                                                                     shortcutMenuCourse = null
                                                                     emptyCellMenuTarget =
@@ -870,14 +1156,14 @@ internal fun CourseScheduleAppMainContent(
                                                                     shortcutMenuAnchorWidth = width
                                                                 },
                                                                 onCourseLongPress = longPress@{ course, left, top, width, height, currentWeek ->
-                                                                    // 非本周的课（灰卡）两种视图都不给长按菜单：它只是「这格以后会上什么」的占位
+                                                                    // 非本周的灰卡不给长按菜单：它只是「这格以后会上什么」的占位
                                                                     if (!course.isActiveInWeek(currentWeek)) return@longPress
                                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                    // 时间轴卡片按真实时间定位，节次几何对它没有意义：锚点直接用卡片实测值。
-                                                                    // 自定义时间课同理。时间轴卡片 dragEnabled=false，浮层起来也拖不动。
+                                                                    // 时间轴/自定义时间课按实测值定位，节次几何无意义；
+                                                                    // 时间轴卡 dragEnabled=false，浮层起来也拖不动
                                                                     val measuredAnchor = course.hasValidCustomTime() ||
                                                                         scheduleViewMode == ScheduleViewMode.TIMELINE
-                                                                    // 浮层照常起（原卡隐藏、浮层顶在原地）—— 自定义时间课也一样
+                                                                    // 浮层照常起：原卡隐藏、浮层顶在原地
                                                                     isDraggingCard = true
                                                                     floatingCardVisible = true
                                                                     // 新一轮长按：还没开始拖，高光先关
@@ -902,14 +1188,14 @@ internal fun CourseScheduleAppMainContent(
                                                                         val bounds =
                                                                             geom.dayBounds[course.dayOfWeek]
                                                                                 ?: geom.dayBounds.values.firstOrNull()
-                                                                        // 宽度沿用卡片回调（含 Day 列内 2dp padding 后的实际宽），不要用整列 dayBounds
+                                                                        // 宽度用卡片回调的实测宽（含列内 2dp padding），不用整列 dayBounds
                                                                         val topRel = sectionTopPx(
                                                                             geom,
                                                                             course.startSection,
                                                                             div
                                                                         )
-                                                                        // X 必须用卡片实测中心 left：调课日列数据星期 ≠ 列星期，
-                                                                        // dayBounds[course.dayOfWeek] 会取到隔壁列；自定义时间课按时间轴定位。
+                                                                        // X 用卡片实测 left：调课日数据星期 ≠ 列星期，
+                                                                        // dayBounds[course.dayOfWeek] 会取到隔壁列
                                                                         anchorCenter = when {
                                                                             measuredAnchor ->
                                                                             Offset(left, top)
@@ -958,7 +1244,7 @@ internal fun CourseScheduleAppMainContent(
                                                                     shortcutMenuAllowCopy = scheduleViewMode != ScheduleViewMode.TIMELINE
                                                                 },
                                                                 onCourseDragStart = { _ ->
-                                                                    // tracker 判定位移超 touchSlop 才回调：亮高光、收菜单、算落点
+                                                                    // 位移超 touchSlop 才回调：亮高光、收菜单、算落点
                                                                     isFloatingCardDragging = true
                                                                     shortcutMenuVisible = false
                                                                     coroutineScope.launch {
@@ -968,11 +1254,11 @@ internal fun CourseScheduleAppMainContent(
                                                                     refreshPendingDropTarget()
                                                                 },
                                                                 onCourseDrag = { _, offsetX, offsetY ->
-                                                                    // 跨周调课：卡片停在屏幕左右边缘热区 → 自动翻周
+                                                                    // 卡片停在左右边缘热区 → 自动翻周
                                                                     updateEdgeAutoPage(
                                                                         fingerX = draggedCardPosition.x + offsetX,
-                                                                        // 必须真拖起来（isFloatingCardDragging）才判热区：
-                                                                        // 刚进拖拽态时卡片还在原位，最右列离屏边不到 40dp
+                                                                        // 真拖起来才判热区：
+                                                                        // 刚进拖拽态时最右列离屏边不到 40dp
                                                                         enabled = isFloatingCardDragging && !isPasteFlight
                                                                     )
                                                                     // 跟手 1:1；offset 只进 graphicsLayer，速度进 holder
@@ -996,26 +1282,26 @@ internal fun CourseScheduleAppMainContent(
                                                                     refreshPendingDropTarget()
                                                                 },
                                                                 onCourseDragEnd = { _ ->
-                                                                    // 浮层可能已经被别的路径收掉（返回键 / 点空白 / 切页）：
-                                                                    // 这次松手只收尾，不按残留落点写库
+                                                                    // 浮层可能已被返回键/点空白/切页收掉：
+                                                                    // 只收尾，不按残留落点写库
                                                                     val dropAborted = !isFloatingCardDragging
                                                                     // 手指已离开：高光立刻开始淡出，不等下面的退场动画
                                                                     isFloatingCardDragging = false
                                                                     stopEdgeAutoPage()
-                                                                    // 翻周/滚动后几何可能已换页：落点按最新几何重算一次，
-                                                                    // 否则松手会落到上一页的格子（跨周写错周）
+                                                                    // 几何可能已换页：落点重算一次，
+                                                                    // 否则会写到上一页的周次
                                                                     refreshPendingDropTarget()
                                                                     // 只结束拖拽浮层；菜单已在起拖时收掉
                                                                     val source = if (dropAborted) null else draggedCardCourse
                                                                     val target = pendingDropTarget
                                                                     val week = draggedWeek
                                                                     setPendingDropTarget(null)
-                                                                    // 翻周动画还在跑时落点仍属于上一页：此时写库会写进错的周，
-                                                                    // 宁可吸回原位让用户重拖。
-                                                                    // 判据不能用 weekPageState.isAnimating —— 拖拽期间它可能一直为真，
-                                                                    // 会把所有落点都误拦成「翻周中」。几何页与浏览周一致才说明
-                                                                    // gridGeometry 已属于当前页，dataPositionForColumn 不会拿旧列
-                                                                    // 坐标写到新的周次上。
+                                                                    // 翻周未停时落点属于上一页，写库会写错周，
+                                                                    // 宁可吸回原位。
+                                                                    // 不能用 isAnimating 判断：拖拽期间它可能一直为真，
+                                                                    // 会误拦所有落点。几何页与浏览周一致才说明
+                                                                    // gridGeometry 已属于当前页。
+
                                                                     val geometryWeek = gridGeometry?.pageWeek
                                                                     val geometryIsCurrent =
                                                                         geometryWeek == null ||
@@ -1023,8 +1309,7 @@ internal fun CourseScheduleAppMainContent(
                                                                     if (source != null && target != null &&
                                                                         geometryIsCurrent
                                                                     ) {
-                                                                        // 列 → 数据坐标：调课日列显示的是 followWeekday/followWeek 的课，
-                                                                        // 冲突检测与写库都必须落在数据坐标上，几何/动画仍用列
+                                                                        // 列→数据坐标：几何用列，写库用数据坐标
                                                                         val (targetDay, targetWeek) =
                                                                             dataPositionForColumn(target.first)
                                                                         val sectionSpan =
@@ -1035,216 +1320,69 @@ internal fun CourseScheduleAppMainContent(
                                                                         // 同格按数据坐标判：调课日列里原地拖动不再被误判成跨天
                                                                         val sameSlot =
                                                                             source.dayOfWeek == targetDay &&
-                                                                                    week == targetWeek &&
-                                                                                    source.startSection == targetStart &&
-                                                                                    source.endSection == targetEnd
+                                                                                week == targetWeek &&
+                                                                                source.startSection == targetStart &&
+                                                                                source.endSection == targetEnd
                                                                         if (!sameSlot) {
-                                                                            val conflicts =
-                                                                                viewModel.getCoursesAtSlot(
-                                                                                    targetWeek,
-                                                                                    targetDay,
-                                                                                    targetStart,
-                                                                                    targetEnd
-                                                                                ).filter {
-                                                                                    it.id != source.id && it.isActiveInWeek(
+                                                                            viewModel.moveCourseForWeek(
+                                                                            source.id,
+                                                                            week,
+                                                                            targetDay,
+                                                                            targetStart,
+                                                                            targetEnd,
+                                                                            targetWeek
+                                                                        )
+                                                                        // 单周调课可能拆分/合并出新 id，按目标位重收并隐藏防叠影
+                                                                        draggingCourseSlots =
+                                                                            viewModel.getCoursesAtSlot(
+                                                                                targetWeek,
+                                                                                targetDay,
+                                                                                targetStart,
+                                                                                targetEnd
+                                                                            )
+                                                                                .filter {
+                                                                                    it.isActiveInWeek(
                                                                                         targetWeek
                                                                                     )
                                                                                 }
-                                                                            if (conflicts.isEmpty()) {
-                                                                                viewModel.moveCourseForWeek(
-                                                                                    source.id,
-                                                                                    week,
-                                                                                    targetDay,
-                                                                                    targetStart,
-                                                                                    targetEnd,
-                                                                                    targetWeek
+                                                                                .map { it.id to targetWeek }
+                                                                                .toSet()
+                                                                        snapFloatingCardToTarget(
+                                                                            target.first,
+                                                                            targetStart,
+                                                                            sectionSpan
+                                                                        )
+                                                                        // 原位置露出的非本周课程淡入放大
+                                                                        val sourceCourses =
+                                                                            viewModel.getCoursesAtSlot(
+                                                                                week,
+                                                                                source.dayOfWeek,
+                                                                                source.startSection,
+                                                                                source.endSection
+                                                                            ).filter {
+                                                                                it.id != source.id && !it.isActiveInWeek(
+                                                                                    week
                                                                                 )
-                                                                                // 单周调课可能拆分/合并出新 id，按目标位重收并隐藏防叠影
-                                                                                draggingCourseSlots =
-                                                                                    viewModel.getCoursesAtSlot(
-                                                                                        targetWeek,
-                                                                                        targetDay,
-                                                                                        targetStart,
-                                                                                        targetEnd
-                                                                                    )
-                                                                                        .filter {
-                                                                                            it.isActiveInWeek(
-                                                                                                targetWeek
-                                                                                            )
-                                                                                        }
-                                                                                        .map { it.id to targetWeek }
-                                                                                        .toSet()
-                                                                                snapFloatingCardToTarget(
-                                                                                    target.first,
-                                                                                    targetStart,
-                                                                                    sectionSpan
-                                                                                )
-                                                                                // 原位置露出的非本周课程淡入放大
-                                                                                val sourceCourses =
-                                                                                    viewModel.getCoursesAtSlot(
-                                                                                        week,
-                                                                                        source.dayOfWeek,
-                                                                                        source.startSection,
-                                                                                        source.endSection
-                                                                                    ).filter {
-                                                                                        it.id != source.id && !it.isActiveInWeek(
-                                                                                            week
-                                                                                        )
-                                                                                    }
-                                                                                if (sourceCourses.isNotEmpty()) {
-                                                                                    flashAnimateIn(
-                                                                                        sourceCourses.map { it.id }.toSet()
-                                                                                    )
-                                                                                }
-                                                                            } else {
-                                                                                // 浮层连贯移到目标卡上方悬停等用户选择
-                                                                                pendingConflictCourse =
-                                                                                    conflicts.first()
-                                                                                setPendingDropTarget(
-                                                                                    target.first to targetStart
-                                                                                )
-                                                                                // 新冲突从第一步开始，清掉上一轮可能残留的两步状态
-                                                                                pendingConflictResolution = null
-                                                                                conflictConfirmResolution = null
-                                                                                showRescheduleConflictDialog =
-                                                                                    true
-                                                                                val hoverTargetCenter =
-                                                                                    computeTargetCenter(
-                                                                                        target.first,
-                                                                                        targetStart,
-                                                                                        sectionSpan
-                                                                                    )
-                                                                                if (hoverTargetCenter != null) {
-                                                                                    coroutineScope.launch {
-                                                                                        stopConflictHover()
-                                                                                        isConflictHover =
-                                                                                            true
-                                                                                        isSnapping =
-                                                                                            true
-                                                                                        // 拖拽位移已在 floatingOffset*
-                                                                                        val sectionHPx =
-                                                                                            gridGeometry?.sectionHeightPx
-                                                                                                ?: 0f
-                                                                                        val floatH =
-                                                                                            (sectionSpan + 1) * sectionHPx
-                                                                                        val gap =
-                                                                                            with(density) {
-                                                                                                10.dp.toPx()
-                                                                                            }
-                                                                                        val hoverOffsetX =
-                                                                                            hoverTargetCenter.x -
-                                                                                                    draggedCardPosition.x
-                                                                                        val hoverOffsetY =
-                                                                                            hoverTargetCenter.y -
-                                                                                                    draggedCardPosition.y -
-                                                                                                    floatH - gap
-                                                                                        val settleEase =
-                                                                                            CubicBezierEasing(
-                                                                                                0.32f,
-                                                                                                0.72f,
-                                                                                                0.28f,
-                                                                                                1f
-                                                                                            )
-                                                                                        val jobX =
-                                                                                            launch {
-                                                                                                animateFloatState(
-                                                                                                    floatingOffsetX,
-                                                                                                    hoverOffsetX,
-                                                                                                    tween(
-                                                                                                        durationMillis = 420,
-                                                                                                        easing = settleEase
-                                                                                                    )
-                                                                                                )
-                                                                                            }
-                                                                                        val jobY =
-                                                                                            launch {
-                                                                                                animateFloatState(
-                                                                                                    floatingOffsetY,
-                                                                                                    hoverOffsetY,
-                                                                                                    tween(
-                                                                                                        durationMillis = 420,
-                                                                                                        easing = settleEase
-                                                                                                    )
-                                                                                                )
-                                                                                            }
-                                                                                        val jobScale =
-                                                                                            launch {
-                                                                                                floatingScale.animateTo(
-                                                                                                    1.08f,
-                                                                                                    tween(
-                                                                                                        durationMillis = 420
-                                                                                                    )
-                                                                                                )
-                                                                                            }
-                                                                                        jobX.join(); jobY.join(); jobScale.join()
-                                                                                        val bobAmp =
-                                                                                            with(density) {
-                                                                                                4.dp.toPx()
-                                                                                            }
-                                                                                        conflictHoverBobJob =
-                                                                                            launch {
-                                                                                                while (true) {
-                                                                                                    animateFloatState(
-                                                                                                        floatingOffsetY,
-                                                                                                        hoverOffsetY + bobAmp,
-                                                                                                        tween(
-                                                                                                            durationMillis = 1400,
-                                                                                                            easing = FastOutSlowInEasing
-                                                                                                        )
-                                                                                                    )
-                                                                                                    animateFloatState(
-                                                                                                        floatingOffsetY,
-                                                                                                        hoverOffsetY - bobAmp,
-                                                                                                        tween(
-                                                                                                            durationMillis = 1400,
-                                                                                                            easing = FastOutSlowInEasing
-                                                                                                        )
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                                } else {
-                                                                                    coroutineScope.launch {
-                                                                                        floatingScale.animateTo(
-                                                                                            1f,
-                                                                                            tween(
-                                                                                                durationMillis = 180
-                                                                                            )
-                                                                                        )
-                                                                                        delay(180.milliseconds)
-                                                                                        isDraggingCard =
-                                                                                            false
-                                                                                        floatingCardVisible =
-                                                                                            false
-                                                                                        draggingCourseSlots =
-                                                                                            emptySet()
-                                                                                        floatingOffsetX.floatValue =
-                                                                                            0f
-                                                                                        floatingOffsetY.floatValue =
-                                                                                            0f
-                                                                                    }
-                                                                                }
                                                                             }
+                                                                        if (sourceCourses.isNotEmpty()) {
+                                                                            flashAnimateIn(
+                                                                                sourceCourses.map { it.id }.toSet()
+                                                                            )
+                                                                        }
                                                                         } else {
                                                                             snapFloatingCardToOrigin()
                                                                         }
                                                                     } else if (source != null) {
-                                                                        // 无落点：松手在网格外 / 超出总节次 / 落到重组休课日 /
-                                                                        // 翻周还在滑（落点属于上一页）
-                                                                        // → 与「同格」一样吸回原位，不凭空消失
-                                                                        stopConflictHover()
+                                                                        // 无落点（网格外/超节次/休课日/翻周中）同样吸回原位，不凭空消失
                                                                         snapFloatingCardToOrigin()
                                                                     } else {
                                                                         dismissFloatingCard()
                                                                     }
                                                                 },
                                                                 onCourseDragCancel = { _ ->
-                                                                    // 课卡所在周页被 pager 回收 / 手势被系统抢走：
-                                                                    // 手指已经跟丢了，绝不能按最后的落点写库。
                                                                     isFloatingCardDragging = false
                                                                     stopEdgeAutoPage()
                                                                     setPendingDropTarget(null)
-                                                                    stopConflictHover()
                                                                     dismissFloatingCard()
                                                                 },
                                                                 wallpaperBitmap = if (showCustomizePage && !isWindowCutoutActive) originalWallpaperImage else wallpaperImage,
@@ -1269,9 +1407,9 @@ internal fun CourseScheduleAppMainContent(
                                                                         refreshPendingDropTarget()
                                                                     }
                                                                 },
-                                                                // 落点高亮按 **lambda** 传：组合期不在这里求值
+                                                                // 落点高亮按 lambda 传：组合期不求值
                                                                 dropHighlight = {
-                                                                    // 订阅落点变更信号：pendingDropTarget 是普通字段
+                                                                    // pendingDropTarget 是普通字段，订阅此信号
                                                                     dropTargetRevision
                                                                     val emptyTarget =
                                                                         emptyCellMenuTarget
@@ -1280,10 +1418,9 @@ internal fun CourseScheduleAppMainContent(
                                                                     } else {
                                                                         val target = pendingDropTarget
                                                                         val source = draggedCardCourse
-                                                                        // 与跟手高光同源：真拖起来才出遮罩，长按起浮层但还没拖时不示意；
-                                                                        // 松手后的冲突悬停/二次确认也要保留落点（isFloatingCardDragging 此时已关）
+                                                                        // 真拖起来才出遮罩
                                                                         if (floatingCardVisible &&
-                                                                            (isFloatingCardDragging || pendingConflictCourse != null) &&
+                                                                            isFloatingCardDragging &&
                                                                             target != null && source != null
                                                                         ) {
                                                                             val sectionSpan =
@@ -1296,7 +1433,7 @@ internal fun CourseScheduleAppMainContent(
                                                                     dropTargetRevision
                                                                     val source = draggedCardCourse
                                                                     if (floatingCardVisible &&
-                                                                        (isFloatingCardDragging || pendingConflictCourse != null) &&
+                                                                        isFloatingCardDragging &&
                                                                         source != null && !isPasteFlight
                                                                     ) {
                                                                         // 高亮画在网格列上：调课日列要用列星期，不能用数据星期
@@ -1313,9 +1450,6 @@ internal fun CourseScheduleAppMainContent(
                                                                 edgeDwellHint = { edgeAutoPageDirection != 0 },
                                                                 scheduleScrollBehavior = scheduleScrollBehavior,
                                                                 externalScrollState = scheduleScrollState,
-                                                                externalShowCourseDetail = scheduleShowCourseDetail,
-                                                                externalSelectedCourse = scheduleSelectedCourse,
-                                                                externalSelectedCourses = scheduleSelectedCourses,
                                                                 chrome = scheduleChrome(
                                                                     contentBackdrop = scheduleContentBackdrop,
                                                                     forcedDarkTheme = scheduleForced,
@@ -1336,8 +1470,6 @@ internal fun CourseScheduleAppMainContent(
                                             val settingsDark = appSettingDark
                                             val settingsThemeColors =
                                                 rememberAppThemeColors(isDark = settingsDark)
-                                            // 与今日/课表同一套壳：整页不再自己铺 surface，
-                                            // 背景交给壳层（共享壁纸），右侧栏才采得到与页面一致的底色。
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
@@ -1345,7 +1477,7 @@ internal fun CourseScheduleAppMainContent(
                                                     .then(pageContentLayer(settingsContentBackdrop))
                                             ) {
                                                 AppNexioTheme(colors = settingsThemeColors) {
-                                                    // 设置页始终跟应用主题，不受壁纸强制主题影响
+
                                                     CompositionLocalProvider(LocalForcedDarkTheme provides null) {
                                                         Box(
                                                             modifier = Modifier
@@ -1379,8 +1511,8 @@ internal fun CourseScheduleAppMainContent(
                                         }
 
                                         3 -> {
-                                            // 组合与否由平板页面宿主决定（按需组合 + 转场时旧页留着交叉），
-                                            // 这里不能再按 currentPage 自裁，否则退场中的旧页会变空白。
+                                            // 组合与否由平板页面宿主决定（按需 + 转场留住旧页）；
+                                            // 这里不能按 currentPage 自裁，否则退场旧页变空白。
                                             Box(
                                                 Modifier
                                                     .fillMaxSize()
@@ -1423,7 +1555,7 @@ internal fun CourseScheduleAppMainContent(
                                 } else {
                                     when (page) {
                                         0 -> Box(Modifier.fillMaxSize().then(pageInsetModifier)) {
-                                                // 内容避让右侧栏；壁纸/页面背景仍然铺到屏幕边缘
+                                                // 内容避让右侧安全区；壁纸/页面背景仍铺到屏幕边缘
                                                 val shiftPageRouter = LocalAppRouter.current
                                                 ShiftScheduleScreen(
                                                     shiftViewModel = shiftViewModel,
@@ -1435,7 +1567,6 @@ internal fun CourseScheduleAppMainContent(
                                                     scheduleScrollBehavior = scheduleScrollBehavior,
                                                     isInFreeformWindow = isInFreeformWindow,
                                                     titleBarHeight = 56.dp,
-                                                    liquidGlassBackdrop = chromeBackdrop,
                                                     chrome = scheduleChrome(
                                                         contentBackdrop = shiftContentBackdrop,
                                                         forcedDarkTheme = wallpaperForcedDark,
@@ -1448,11 +1579,11 @@ internal fun CourseScheduleAppMainContent(
                                         }
 
                                         1 -> Box(modifier = settingsPageClipModifier) {
-                                            // 卡片面铺满整屏，列表内容再避让右侧栏（口径同手机设置页）
+                                            // 卡片面铺满整屏，列表内容再避让右侧安全区（口径同手机设置页）
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    // ⚠ background 在 padding 之前：卡片面铺到屏幕边缘
+                                                    // background 在 padding 之前，让卡片面铺到屏幕边缘
                                                     .background(NexioTheme.colorScheme.surface)
                                                     .then(pageInsetModifier)
                                             ) {
@@ -1503,14 +1634,14 @@ internal fun CourseScheduleAppMainContent(
                                     }
                                 }
                             }
-                            // 竖排分支不预组合相邻页：Compose 从「当前页 + 1」开始数
-                            // beyondViewportPageCount 个页去测量，请求的页号不会夹回 pageCount
-                            // （折叠屏 iPhone 实测 IndexOutOfBoundsException: Index 3, size 3）。
-                            // 平板的页面组合全部交给下面的宿主，pager 只当位置源、每页留透明占位：
-                            // 宿主常驻今日 / 课表，其余页按需组合，转场时额外留住旧页做双页交叉。
+                            // 竖排分支不预组合邻页：Compose 从「当前页+1」数
+                            // beyondViewportPageCount 页，不夹回 pageCount
+                            // （折叠屏 iPhone 实测越界崩溃）。
+                            // 平板页面组合交给下方宿主，pager 只当位置源、每页留透明占位。
+
                             val verticalPager = verticalMainPagerState
-                            // 只在竖排 pager 分支启用：万一退回自绘平移，页面本来就在窗口里，
-                            // 再挂宿主会把内容组合两遍。
+                            // 只在竖排分支启用：退回自绘平移时页面已在窗口里，
+                            // 再挂宿主会组合两遍
                             val tabletHosted = isTablet && !isShiftMode &&
                                     useVerticalMainPager && verticalPager != null
                             if (useVerticalMainPager && verticalPager != null) {
@@ -1529,7 +1660,7 @@ internal fun CourseScheduleAppMainContent(
                                     }
                                 }
                             } else {
-                                // 手机切 tab：自绘平移，swipeEnabled = false。
+                                // 手机切 tab：自绘平移，关闭手势
                                 HorizontalPageSwitch(
                                     state = mainTabSwitchState,
                                     pageCount = mainPagerPageCount,
@@ -1556,12 +1687,11 @@ internal fun CourseScheduleAppMainContent(
                         }
                     }
 
-                    // 手机端：只要不在当前周/天就常驻显示
-                    // Pad（rail）顶栏仍保留原返回按钮，此处不叠加
+                    // 仅手机端显示：不在当前周/天时常驻；
+                    // Pad 顶栏已有返回按钮，不叠加
                     val isPhoneChrome = navBarStyle != "rail"
                     val shouldShowBackToNowFab = isPhoneChrome &&
                             !isShiftMode &&
-                            !showDetail &&
                             !showCustomizePage &&
                             !showSwitchSchedule &&
                             !isWindowCutoutActive &&
@@ -1573,21 +1703,23 @@ internal fun CourseScheduleAppMainContent(
                                 else -> false
                             }
                     val backToNowLabel = ChromeStr.todayBadge()
-                    // ⚠ 必须与底栏同一套间距算法（bottomFloatingPadding）：按钮悬在底栏胶囊
-                    // 上方 64dp，底栏间距变了这里必须跟着变，否则按钮会陷进底栏里
-                    val backToNowBottomPadding = if (nativeBottomBar) {
-                        hostNavigation!!.bottomBarInset.toFloat().dp + 8.dp
-                    } else bottomFloatingPadding() + 56.dp
+                    // 沿用底栏的间距算法：按钮悬在底栏胶囊上方，底栏间距变了这里要跟着变。
+                    // 沉浸模式没有底栏，直接贴安全区。
+                    val backToNowBottomPadding = when {
+                        nativeBottomBar -> hostNavigation!!.bottomBarInset.toFloat().dp + 8.dp
+                        immersiveUi -> bottomFloatingPadding()
+                        else -> bottomFloatingPadding() + 56.dp
+                    }
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // 对齐切换课表底栏：None 转场 + 手动 appear + graphicsLayer clip=false，
-                        // 避免 AnimatedVisibility 收拢尺寸时把阴影裁掉
+                        // None 转场 + 手动 appear + clip=false，
+                        // 避免收拢尺寸时把阴影裁掉
                         AnimatedVisibility(
                             visible = shouldShowBackToNowFab,
                             enter = EnterTransition.None,
                             exit = ExitTransition.None,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                // Native chrome reports its full occupied region, including safe area.
+                                // 原生 chrome 上报的 occupied region 已含安全区
                                 .padding(bottom = backToNowBottomPadding)
                                 .zIndex(20f)
                         ) {
@@ -1602,15 +1734,19 @@ internal fun CourseScheduleAppMainContent(
                                 label = "BackToNowAppear"
                             ) { if (it == EnterExitState.Visible) 1f else 0f }
 
-                            // 它和底栏同属底部 chrome：单录一层进 overlayGlassBackdrop 的组合，
-                            // OverlayDialog「采底栏」时才能连带采到这颗按钮。
-                            // 按钮自身的采样源是 chromeBackdrop，不含本层 → 不会自采样。
+                            // 与底栏同属底部 chrome：单独录一层进组合，弹窗采底栏时连带采到它；
+                            // 按钮自身采样源是 chromeBackdrop，不含本层。
+                            // 只在按钮自身变化时重录，否则 contentVersion 逐帧自增会让整页永不静止；
+                            // 出场进度按 1% 量化，避免弹簧尾段浮点抖动把 key 一直顶成“变了”。
+                            val backToNowRecordKey = remember(appear, backToNowLabel) {
+                                listOf((appear * 100f).toInt(), backToNowLabel)
+                            }
                             Box(
                                 modifier = Modifier.then(
                                     if (AppMaterialSettings.isNoneTier()) {
                                         Modifier
                                     } else {
-                                        Modifier.layerBackdrop(backToNowSampleBackdrop)
+                                        Modifier.layerBackdrop(backToNowSampleBackdrop, recordKey = backToNowRecordKey)
                                     }
                                 )
                             ) {
@@ -1638,7 +1774,7 @@ internal fun CourseScheduleAppMainContent(
 
                     }
 
-                    // 宿主把分享 Intent 摊平成 SharedFileIntent，并提供读该 uri 全文的回调。
+                    // 宿主把分享 Intent 摊平成 SharedFileIntent，并提供读 uri 全文的回调
                     ShareImportDialog(
                         shareIntent = sharedFileIntent,
                         onShareIntentConsumed = onShareIntentConsumed,
@@ -1714,53 +1850,6 @@ internal fun CourseScheduleAppMainContent(
                         }
                     }
 
-                    val editingCourse by viewModel.editingCourse.collectAsState()
-                    val selectedStartSection by viewModel.selectedStartSection.collectAsState()
-                    val selectedEndSection by viewModel.selectedEndSection.collectAsState()
-                    val editingStartSection =
-                        editingCourse?.startSection ?: selectedStartSection
-                    val editingEndSection = editingCourse?.endSection ?: selectedEndSection
-                    val addDialogSectionTimes by settingsViewModel.sectionTimes.collectAsState()
-
-                    // 弹层内容组在 Scaffold 的 popupHost 里，天然吃页面主题；
-                    // 这里不再另套一层应用主题，否则「弹窗底色跟页面、卡片跟应用」会分裂。
-                    val addDialogDefaultWeeks by viewModel.addDialogDefaultWeeks.collectAsState()
-                    val addDialogCustomTime by viewModel.addDialogCustomTime.collectAsState()
-                    AddCourseDialog(
-                        show = showAddDialog,
-                        course = editingCourse,
-                        selectedDay = viewModel.selectedDay.collectAsState().value,
-                        liquidGlassBackdrop = overlayGlassBackdrop,
-                        totalWeeks = totalWeeks,
-                        totalSections = totalSections,
-                        defaultStartSection = editingStartSection,
-                        defaultEndSection = editingEndSection,
-                        defaultWeeks = addDialogDefaultWeeks,
-                        defaultCustomStartTime = addDialogCustomTime?.first,
-                        defaultCustomEndTime = addDialogCustomTime?.second,
-                        getOccupiedWeeks = { dayOfWeek, startSection, endSection, excludeIds, startTime, endTime ->
-                            viewModel.getOccupiedWeeks(
-                                dayOfWeek = dayOfWeek,
-                                startSection = startSection,
-                                endSection = endSection,
-                                excludeIds = excludeIds.toSet(),
-                                startTime = startTime,
-                                endTime = endTime
-                            )
-                        },
-                        onDismiss = { viewModel.hideDialog() },
-                        onConfirm = { course ->
-                            if (editingCourse != null) {
-                                viewModel.updateCourse(course)
-                            } else {
-                                viewModel.addCourse(course)
-                            }
-                        },
-                        onDelete = { courseId ->
-                            viewModel.deleteCourse(courseId)
-                        },
-                        sectionTimes = addDialogSectionTimes
-                    )
                     DeleteWeekCourseDialog(
                         show = showDeleteConfirmDialog,
                         course = deleteConfirmCourse,
@@ -1809,7 +1898,7 @@ internal fun CourseScheduleAppMainContent(
                                                 isCustomTime = false,
                                                 customStartTime = null,
                                                 customEndTime = null,
-                                                lastModified = Clock.System.now()
+                                                lastModified = kotlin.time.Clock.System.now()
                                                     .toEpochMilliseconds()
                                             )
                                         } else {
@@ -1826,7 +1915,7 @@ internal fun CourseScheduleAppMainContent(
                                                 isCustomTime = false,
                                                 customStartTime = null,
                                                 customEndTime = null,
-                                                lastModified = Clock.System.now()
+                                                lastModified = kotlin.time.Clock.System.now()
                                                     .toEpochMilliseconds()
                                             )
                                         }
@@ -1850,119 +1939,9 @@ internal fun CourseScheduleAppMainContent(
                             pasteRangeTarget = null
                         },
                     )
-                    // 第一步：只选处理方式。竖排按钮；覆盖/交换不直接写库，
-                    // 等本弹窗退出动画结束（onDismissFinished）再开第二步确认弹窗。
-                    RescheduleConflictDialog(
-                        show = showRescheduleConflictDialog,
-                        liquidGlassBackdrop = overlayGlassBackdrop,
-                        hapticFeedback = hapticFeedback,
-                        onCancel = {
-                            pendingConflictResolution = null
-                            conflictConfirmResolution = null
-                            showRescheduleConflictDialog = false
-                            pendingConflictCourse = null
-                            // 取消 = 不落课，浮层按相邻页锚点飞回源周方向
-                            flyFloatingCardHome()
-                        },
-                        onChooseOverwrite = {
-                            pendingConflictResolution = ConflictResolution.OVERWRITE
-                            showRescheduleConflictDialog = false
-                        },
-                        onChooseSwap = {
-                            pendingConflictResolution = ConflictResolution.SWAP
-                            showRescheduleConflictDialog = false
-                        },
-                        onDismissFinished = {
-                            val resolution = pendingConflictResolution
-                            if (resolution != null) {
-                                pendingConflictResolution = null
-                                conflictConfirmResolution = resolution
-                            }
-                        },
-                    )
-                    // 第二步：写明覆盖/交换的具体操作，确认后才写库。
-                    RescheduleConflictConfirmDialog(
-                        show = conflictConfirmResolution != null,
-                        resolution = conflictConfirmResolution ?: ConflictResolution.OVERWRITE,
-                        source = draggedCardCourse,
-                        target = pendingConflictCourse,
-                        // 写库走数据坐标；flyFloatingCardToDropTarget 仍读列坐标算几何
-                        dropTarget = pendingDropTarget?.let {
-                            dataPositionForColumn(it.first).first to it.second
-                        },
-                        dropTargetWeek = pendingDropTarget?.let {
-                            dataPositionForColumn(it.first).second
-                        } ?: draggedWeek,
-                        draggedWeek = draggedWeek,
-                        viewModel = viewModel,
-                        liquidGlassBackdrop = overlayGlassBackdrop,
-                        hapticFeedback = hapticFeedback,
-                        onCancel = {
-                            // 只关弹窗；pendingConflictCourse 留到退出动画结束再清，
-                            // 否则关闭过程中 summary 会突然变成“确定要执行此操作吗”
-                            conflictConfirmResolution = null
-                            pendingConflictResolution = null
-                            flyFloatingCardHome()
-                        },
-                        onOverwriteResolved = {
-                            // 同上：数据留到 onDismissFinished 再清，保证退出时文案稳定
-                            conflictConfirmResolution = null
-                            pendingConflictResolution = null
-                            val source = draggedCardCourse
-                            val target = pendingDropTarget
-                            if (source != null && target != null) {
-                                val (targetDay, targetWeek) = dataPositionForColumn(target.first)
-                                val span = source.endSection - source.startSection
-                                val atTarget = viewModel.getCoursesAtSlot(
-                                    targetWeek, targetDay, target.second, target.second + span
-                                )
-                                draggingCourseSlots = atTarget
-                                    .filter { it.isActiveInWeek(targetWeek) }
-                                    .map { it.id to targetWeek }
-                                    .toSet()
-                            }
-                            flyFloatingCardToDropTarget()
-                        },
-                        onSwapResolved = {
-                            conflictConfirmResolution = null
-                            pendingConflictResolution = null
-                            val conflict = pendingConflictCourse
-                            val source = draggedCardCourse
-                            val target = pendingDropTarget
-                            val week = draggedWeek
-                            if (source != null && target != null) {
-                                val (targetDay, targetWeek) = dataPositionForColumn(target.first)
-                                val span = source.endSection - source.startSection
-                                // 目标位按目标周次收、源位按 draggedWeek 收（调课日两者可能不同）
-                                val atTarget = viewModel.getCoursesAtSlot(
-                                    targetWeek, targetDay, target.second, target.second + span
-                                ).filter { it.isActiveInWeek(targetWeek) }
-                                val atSource = viewModel.getCoursesAtSlot(
-                                    week, source.dayOfWeek, source.startSection, source.endSection
-                                ).filter { it.isActiveInWeek(week) }
-                                draggingCourseSlots =
-                                    (atTarget.map { it.id to targetWeek } +
-                                            atSource.map { it.id to week }).toSet()
-                            }
-                            if (conflict != null) {
-                                flySwapCards(conflict)
-                            } else {
-                                dismissFloatingCard()
-                            }
-                        },
-                        onOverwrite = { ids -> flashAnimateIn(ids) },
-                        onSwap = { ids -> flashAnimateIn(ids) },
-                        onDismissFinished = {
-                            // 弹窗完全退出后再清冲突数据：退出动画期间文案不变
-                            pendingConflictCourse = null
-                            pendingConflictResolution = null
-                            conflictConfirmResolution = null
-                        },
-                    )
-                    // 节点常驻组合树、仅 show 控显隐，退出动画才能播完
-                    // ⚠ notice 的声明在 Scaffold 之外（采样层开关要先读它）
+                    // 节点常驻组合树、仅 show 控显隐，退出动画才能播完；notice 在 Scaffold 之外声明，供采样层先读
                     LaunchedEffect(privacyConsented) {
-                        // 合规：未同意隐私政策前不拉取公告（不触网）
+                        // 未同意隐私政策前不触网
                         if (!privacyConsented) return@LaunchedEffect
                         val n = NoticeFetcher.fetch()
                         if (n != null && NoticeFetcher.shouldShow(n)) {
@@ -1996,8 +1975,8 @@ internal fun CourseScheduleAppMainContent(
                             }
                         }
                     }
-                    // 跟手高光：半径 min(短边, 250dp) × 0.5，径向遮罩在半径外恒为 0，
-                    // 所以节点只需这个正方形（整屏节点要多付两次全屏离屏）。
+                    // 高光节点只需边长 = min(短边, 250dp)×0.5 的正方形：
+                    // 径向遮罩在半径外恒为 0，整屏节点要多付两次全屏离屏。
                     val glowRadiusPx = remember(windowInfo.containerSize, density) {
                         val container = windowInfo.containerSize
                         val shortSide = minOf(container.width, container.height).toFloat()
@@ -2053,52 +2032,10 @@ internal fun CourseScheduleAppMainContent(
                 CompositionLocalProvider(
                     LocalForcedDarkTheme provides effectiveForcedDark,
                     LocalChromeStartInset provides startInsetDp,
-                    // 顶栏槽与内容槽共用一个越界实例：材质判据的「顶部下拉回弹」才成立
+                    // 顶栏槽与内容槽共用一个越界实例，玻璃采样层才能跟着回弹重录（材质判据不看它）。
                     LocalOverScrollState provides mainOverScrollState,
                 ) {
-                    // 顶栏已经移进各页面内部，切页转场全部由页面宿主完成；
-                    // 这里刻意不包整屏 graphicsLayer：空闲时常驻 layer 会在侧栏展开重排时
-                    // 让玻璃采样贴着旧层走，展开动画乱闪。
                     scaffoldContent()
-                    // 平板：胶囊/侧栏叠层（不占 Scaffold bottomBar，内容可正常滚动）
-                    if (navBarStyle == "rail") {
-                        // 与底栏共用同一套切页状态机：平板专属转场、连点打断、位置兜底都在里面
-                        val onTabletTabSelected: (Int) -> Unit = onMainTabSelected
-                        LiquidNavigationRail(
-                            selectedTab = selectedTab,
-                            onTabSelected = onTabletTabSelected,
-                            backdrop = chromeBackdrop,
-                            isShiftMode = isShiftMode,
-                            // 侧栏遮罩圆角由宿主注入（同一份 px）
-                            screenCornerRadiusPx = screenCornerRadius.maxRadius,
-                            onSidebarExpandedChange = {
-                                TabletNavSideState.expanded = it
-                            },
-                            showBackToNow = !isShiftMode &&
-                                    !showDetail &&
-                                    !showCustomizePage &&
-                                    !showSwitchSchedule &&
-                                    !isWindowCutoutActive &&
-                                    !shortcutMenuVisible &&
-                                    !floatingCardVisible &&
-                                    when (selectedTab) {
-                                        0 -> !todayIsToday
-                                        1 -> !isViewingCurrentWeek
-                                        else -> false
-                                    },
-                            onBackToNow = {
-                                if (selectedTab == 0) {
-                                    scrollToTodayTrigger++
-                                } else {
-                                    coroutineScope.launch { jumpToWeek(currentWeek) }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(start = startInsetDp)
-                                .zIndex(22f),
-                        )
-                    }
                 }
             }
 
@@ -2107,9 +2044,9 @@ internal fun CourseScheduleAppMainContent(
 }
 
 /**
- * 右上角按钮的唯一发布点（鸿蒙 ArkUI 宿主）。
+ * 鸿蒙 ArkUI 宿主右上角按钮的唯一发布点：今日/课表各一组，位移取主 tab 的 currentPage + offsetFraction。
  *
- * 今日页与课程表页各发一组，位移取主 tab 位置源的 currentPage + offsetFraction。
+ * 顶栏按钮随主 tab 位置平移，与 Compose 侧保持同一位移口径。
  */
 @Composable
 private fun PublishNativeTopBarButtons(
@@ -2122,13 +2059,12 @@ private fun PublishNativeTopBarButtons(
     screenHeightDp: Float,
     titleEndPadding: Dp,
     onSwitchSchedule: () -> Unit,
-    onJumpWeek: () -> Unit,
-    onJumpToDate: () -> Unit,
+    onScheduleViewTimeline: (Boolean) -> Unit,
+    onTodayViewTimeline: (Boolean) -> Unit,
     onCourseManage: () -> Unit,
     onEnterCustomize: () -> Unit,
 ) {
     val buttonSize = 42.dp
-    val hostNav = LocalHostNavigation.current
     val statusBarHeight =
         if (hostVerticalBarEdge()) 0.dp
         else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -2143,14 +2079,16 @@ private fun PublishNativeTopBarButtons(
 
     val todayMenu = remember {
         listOf(
-            NativeTopBarMenuItem("jumpToDate", ChromeStr.jumpToDate()),
+            NativeTopBarMenuItem("todayViewWeek", SchedStr.viewAsWeek()),
+            NativeTopBarMenuItem("todayViewTimeline", SchedStr.viewAsTimeline()),
             NativeTopBarMenuItem("courseManage", ChromeStr.courseManage()),
             NativeTopBarMenuItem("customize", ChromeStr.scheduleAppearance()),
         )
     }
     val scheduleMenu = remember(isShiftMode) {
         buildList {
-            add(NativeTopBarMenuItem("jumpWeek", ChromeStr.jumpToWeek()))
+            add(NativeTopBarMenuItem("scheduleViewWeek", SchedStr.viewAsWeek()))
+            add(NativeTopBarMenuItem("scheduleViewTimeline", SchedStr.viewAsTimeline()))
             if (!isShiftMode) add(NativeTopBarMenuItem("courseManage", ChromeStr.courseManage()))
             add(NativeTopBarMenuItem("customize", ChromeStr.scheduleAppearance()))
         }
@@ -2181,8 +2119,10 @@ private fun PublishNativeTopBarButtons(
         host.onAction = { id ->
             when (id) {
                 "switchSchedule" -> onSwitchSchedule()
-                "jumpWeek" -> onJumpWeek()
-                "jumpToDate" -> onJumpToDate()
+                "scheduleViewWeek" -> onScheduleViewTimeline(false)
+                "scheduleViewTimeline" -> onScheduleViewTimeline(true)
+                "todayViewWeek" -> onTodayViewTimeline(false)
+                "todayViewTimeline" -> onTodayViewTimeline(true)
                 "courseManage" -> onCourseManage()
                 "customize" -> onEnterCustomize()
             }
@@ -2197,15 +2137,10 @@ private fun PublishNativeTopBarButtons(
 }
 
 /**
- * 平板主 tab 页面宿主。
- *
- * - 今日(0) / 课程表(1) 常驻组合；其余页只在成为当前页或转场旧页时组合（不预加载）。
- * - 顶栏已经移进页面内部，所以每个页面槽位自己承担缩放 / 模糊 / alpha：
- *   旧页 `1.0→0.96` + 模糊渐强 + 淡出，新页 `0.96→1.0` + 模糊渐弱 + 淡入，双页同时绘制交叉。
- * - **角色在组合期定死**（隐藏 / 稳态 / 旧页 / 新页），只有参与交叉的两页挂 layer；
- *   空闲时一个全屏 layer 都不留，避免侧栏展开重排时玻璃采样贴旧层走。
- * - 进度是每帧写的 float state，只在 `graphicsLayer` 的绘制期读，动画不触发重组。
- * - 隐藏页跳过绘制并 place 到屏外：组合与测量保留，但不吃点击。
+ * 平板主 tab 页面宿主：今日(0)/课程表(1) 常驻，其余页仅当前页或转场旧页时组合（不预加载）。
+ * 顶栏在页面内，各槽自担缩放/模糊/alpha：旧页 1.0→SCALE_MIN + 模糊渐强 + 淡出，新页反之。
+ * 角色组合期定死（隐藏/稳态/旧页/新页），仅交叉两页挂 layer；进度只在 graphicsLayer 绘制期读。
+ * 隐藏页跳过绘制、place 屏外，保留组合与测量但不吃点击。
  */
 @Composable
 private fun TabletMainTabPages(

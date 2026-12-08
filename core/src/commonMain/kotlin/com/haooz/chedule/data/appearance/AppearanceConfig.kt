@@ -1,26 +1,16 @@
 package com.haooz.chedule.data.appearance
 
-import com.haooz.chedule.data.platform.DisplayLang
+import com.haooz.chedule.data.platform.displayText
 
 /**
  * 课表外观配置：全部可调参数收敛为不可变值对象
  */
 data class AppearanceConfig(
-    /**
-     * 卡片模糊半径，**单位 px**（不是 dp），语义就是高斯 σ。
-     *
-     * 直接喂柔光玻璃的 `smallBlurRadius`，**不做任何换算**。上限见 [CARD_BLUR_MAX_PX]。
-     * 出厂默认 12px；与 [AppearanceStyle.cardBlur]、滑杆刻度、JSON 缺省值四处一致。
-     */
+    /** 卡片模糊半径（px = 高斯 σ），直接喂 smallBlurRadius 不换算；默认 12，四处口径一致。 */
     val cardBlurRadius: Float = 12f,
     /** 课程色着色程度（有无壁纸都可调）；出厂默认 12%，与 AppearanceStyle / codec / 滑杆刻度四处一致 */
     val cardAlpha: Float = 0.12f,
-    /**
-     * 有壁纸时卡片白/黑底不透明度，即**基准值**。
-     *
-     * 分发时深色模式先 ×0.8（默认 34% ⇒ 27.2%），再按页面加减：
-     * 今日页高亮卡 +0.15、课表页 −0.15。
-     */
+    /** 有壁纸时卡片底色不透明度基准值；分发时深色先 ×0.8，再按页面 ±0.15。 */
     val cardSurfaceAlpha: Float = 0.34f,
     val cardHeight: Float = 54f,
     val cardCornerRadius: Float = 10f,
@@ -44,22 +34,12 @@ data class AppearanceConfig(
     companion object
 }
 
-/**
- * 设置值 → 基准不透明度。**深色模式先 ×0.8**，之后才套各页面的 ±15pp。
- *
- * 顺序不能反：先加偏移再乘系数，深色下课表页会掉到 0.30×0.8 = 24%，
- * 而正确值是 (0.34×0.8) − 0.15 = 12.2%。
- */
+/** 设置值 → 基准不透明度：深色模式先 ×0.8，再套各页 ±15pp，顺序不可反。 */
 fun AppearanceConfig.baseSurfaceAlpha(isDark: Boolean): Float =
     (cardSurfaceAlpha * if (isDark) CombinationDefaults.DARK_SURFACE_ALPHA_FACTOR else 1f)
         .coerceIn(0f, 1f)
 
-/**
- * 课表页专用不透明度：基准 −15pp（默认亮色 34% ⇒ 19%，深色 27.2% ⇒ 12.2%）。
- *
- * 课程卡、分界带、时间轴卡、拖拽/交换浮层**全部**走这一个入口，
- * 少一处就会出现「拖起来的一瞬间卡片变亮」。
- */
+/** 课表页不透明度：基准 −15pp；课程卡、分界带、时间轴、拖拽浮层全走此入口。 */
 fun AppearanceConfig.scheduleSurfaceAlpha(isDark: Boolean): Float =
     (baseSurfaceAlpha(isDark) + CombinationDefaults.SCHEDULE_SURFACE_ALPHA_OFFSET).coerceIn(0f, 1f)
 
@@ -67,12 +47,7 @@ fun AppearanceConfig.scheduleSurfaceAlpha(isDark: Boolean): Float =
 fun AppearanceConfig.highlightSurfaceAlpha(isDark: Boolean): Float =
     (baseSurfaceAlpha(isDark) + CombinationDefaults.HIGHLIGHT_SURFACE_ALPHA_BONUS).coerceIn(0f, 1f)
 
-/**
- * [AppearanceStyle]（落盘快照）→ 外观配置。
- *
- * 用于「搭配还没加载完」的首帧兜底：与 `AppearanceConfig.fromCombination` 字段一一对应，
- * 保证兜底值与加载完成后派生的值相同，不会闪一帧默认值。
- */
+/** 落盘快照 → 外观配置，用于首帧兜底；字段与 fromCombination 一一对应以免闪默认值。 */
 fun AppearanceConfig.Companion.fromStyle(style: AppearanceStyle): AppearanceConfig = AppearanceConfig(
     cardBlurRadius = coerceBlurPx(style.cardBlur),
     cardAlpha = style.cardAlpha.coerceIn(0f, 1f),
@@ -93,18 +68,8 @@ fun AppearanceConfig.Companion.fromStyle(style: AppearanceStyle): AppearanceConf
     wallpaperBlur = style.wallpaperBlur,
 )
 
-/**
- * 外观存储的偏好文件名与键名（数据兼容契约）。
- *
- * `:core` 不能依赖 `:app`，所以两个字符串常量下沉到这里，`:app` 用 `const val` 转发，取值同源。
- * ⚠ 值**逐字未变**：改了等于老用户的外观设置全部读不出来。
- */
-/**
- * 卡片模糊滑杆的上限（px，等于 σ）。
- *
- * 滑杆值就是 σ，没有任何隐藏倍率 —— 显示多少就是多少。上限取 24：再大在课程卡这种
- * 小尺寸上已经看不出区别，只是白糊。
- */
+/** 外观 prefs 文件名与键名：常量下沉至此供 :app 转发，取值逐字未变以兼容老用户设置。 */
+/** 卡片模糊滑杆上限（px = σ，无隐藏倍率）；取 24 是再大在课程卡上也看不出区别。 */
 const val CARD_BLUR_MAX_PX = 24f
 
 /** 只做范围钳制（滑杆调不出界，防的是手改存档 / 旧文件里的越界值）。 */
@@ -118,12 +83,7 @@ object AppearancePrefs {
     const val FILE_STYLE_KEY = "appearance_style"
 }
 
-/**
- * 外观参数快照（跨平台落盘）。
- *
- * ⚠ JSON 键名 = 字段名，一个字符都不能改（改名/删除 = 老用户外观全部读不出来）；
- * 可新增字段（解析器忽略未知键），落盘格式保持原样。
- */
+/** 外观参数落盘快照：JSON 键名 = 字段名，改名/删除会让老用户设置读不出来；只可新增字段。 */
 data class AppearanceStyle(
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
@@ -193,24 +153,15 @@ object CombinationDefaults {
      */
     const val HIGHLIGHT_SURFACE_ALPHA_BONUS = 0.15f
 
-    /**
-     * 课表页（课程卡 + 分界带）相对基准值的偏移：亮色 34% ⇒ 19%，深色 27.2% ⇒ 12.2%。
-     *
-     * 三档因此是一条对称的梯子：课表 −15pp / 今日课程卡 0 / 今日高亮卡 +15pp。
-     */
+    /** 课表页相对基准的偏移（−15pp），与今日高亮卡 +15pp 对称。 */
     const val SCHEDULE_SURFACE_ALPHA_OFFSET = -0.15f
 }
 
 // ── 课表页主题与卡片外观枚举：纯数据，供 `:ui-shared` 直接引用，不碰存储 ──
 
 /**
- * 课表外观自定义页「默认主题」下拉的取值。
- *
- * ⚠ 与全局应用主题（`app_theme_prefs` 的 `theme_mode`，system/light/dark）**刻意隔离**：
- * 这里只决定今日页 / 课程表页跟随谁，全局开关不受影响 —— 所以 [FOLLOW_APP] 的 prefsValue
- * 复用了 "system" 字面量，但落在 [SCHEDULE_THEME_MODE_KEY] 这个不同的键上。
- *
- * ⚠ 落盘只走 [prefsValue]（数据键，勿本地化）；[label] 是展示名，随应用语言（见 [DisplayLang]）。
+ * 「默认主题」下拉取值：只决定今日/课表页跟随谁，与全局主题刻意隔离（同字面量、不同键）。
+ * 落盘走 [prefsValue]，[label] 随应用语言。
  */
 enum class ThemeMode(val prefsValue: String) {
     FOLLOW_WALLPAPER("follow_wallpaper"),
@@ -220,10 +171,10 @@ enum class ThemeMode(val prefsValue: String) {
 
     val label: String
         get() = when (this) {
-            FOLLOW_WALLPAPER -> if (DisplayLang.isZh) "跟随壁纸" else "Follow Wallpaper"
-            FOLLOW_APP -> if (DisplayLang.isZh) "跟随应用" else "Follow App"
-            LIGHT -> if (DisplayLang.isZh) "浅色模式" else "Light Mode"
-            DARK -> if (DisplayLang.isZh) "深色模式" else "Dark Mode"
+            FOLLOW_WALLPAPER -> displayText("跟随壁纸", "Follow Wallpaper", "跟隨桌布", "跟隨桌布", "壁紙に追随")
+            FOLLOW_APP -> displayText("跟随应用", "Follow App", "跟隨應用程式", "跟隨應用程式", "アプリに追随")
+            LIGHT -> displayText("浅色模式", "Light Mode", "淺色模式", "淺色模式", "ライトモード")
+            DARK -> displayText("深色模式", "Dark Mode", "深色模式", "深色模式", "ダークモード")
         }
 
     companion object {
@@ -235,12 +186,7 @@ enum class ThemeMode(val prefsValue: String) {
     }
 }
 
-/*
- * 卡片外观枚举：`CourseCard`（`:ui-shared`）用它们做布局 / 配色分流，零依赖。
- *
- * ⚠ 全部按 ordinal 落盘（`fromOrdinal` 是旧数据恢复入口），**枚举顺序不能改**。
- * `label` 是纯展示名（随应用语言），不参与落盘与比较。
- */
+/* 卡片外观枚举，供 :ui-shared 做布局/配色分流；按 ordinal 落盘，顺序不能改，label 仅展示。 */
 
 /** 卡片内容对齐方式 */
 enum class CardContentAlignment {
@@ -251,10 +197,10 @@ enum class CardContentAlignment {
 
     val label: String
         get() = when (this) {
-            TOP_START -> if (DisplayLang.isZh) "顶部居左" else "Top left"
-            TOP_CENTER -> if (DisplayLang.isZh) "顶部居中" else "Top center"
-            CENTER_START -> if (DisplayLang.isZh) "中间居左" else "Middle left"
-            CENTER_CENTER -> if (DisplayLang.isZh) "中间居中" else "Middle center"
+            TOP_START -> displayText("顶部居左", "Top left", "頂部靠左", "頂部靠左", "上部左揃え")
+            TOP_CENTER -> displayText("顶部居中", "Top center", "頂部置中", "頂部置中", "上部中央")
+            CENTER_START -> displayText("中间居左", "Middle left", "中間靠左", "中間靠左", "中央左揃え")
+            CENTER_CENTER -> displayText("中间居中", "Middle center", "中間置中", "中間置中", "中央")
         }
 
     companion object {
@@ -270,8 +216,8 @@ enum class CardTextColor {
 
     val label: String
         get() = when (this) {
-            COLORFUL -> if (DisplayLang.isZh) "彩色" else "Colorful"
-            SOLID -> if (DisplayLang.isZh) "纯色" else "Solid"
+            COLORFUL -> displayText("彩色", "Colorful", "彩色", "彩色", "カラー")
+            SOLID -> displayText("纯色", "Solid", "純色", "純色", "単色")
         }
 
     companion object {
@@ -281,12 +227,8 @@ enum class CardTextColor {
 }
 
 /**
- * 卡片玻璃的折射强度（需壁纸才生效）。
- *
- * [scale] 乘在柔光玻璃的折射厚度上（`SoftGlassStyle.thickness`，基准 96px）；
- * 反射采样偏移不跟着缩放。没有柔光时不折射
- *
- * ⚠ 按 ordinal 落盘，**新档位只能往后加**。
+ * 玻璃折射强度（需壁纸）：[scale] 乘在折射厚度上，反射采样偏移不缩放。
+ * 按 ordinal 落盘，新档位只能往后加。
  */
 enum class CardRefractionLevel(
     /** 折射厚度倍率；0 = 关（厚度与反射偏移一起归零） */
@@ -300,11 +242,11 @@ enum class CardRefractionLevel(
 
     val label: String
         get() = when (this) {
-            OFF -> if (DisplayLang.isZh) "关闭" else "Off"
-            WEAK -> if (DisplayLang.isZh) "较弱" else "Weak"
-            DEFAULT -> if (DisplayLang.isZh) "默认" else "Default"
-            STRONG -> if (DisplayLang.isZh) "较强" else "Strong"
-            EXTREME -> if (DisplayLang.isZh) "最强" else "Strongest"
+            OFF -> displayText("关闭", "Off", "關閉", "關閉", "オフ")
+            WEAK -> displayText("较弱", "Weak", "較弱", "較弱", "弱")
+            DEFAULT -> displayText("默认", "Default", "預設", "預設", "デフォルト")
+            STRONG -> displayText("较强", "Strong", "較強", "較強", "強")
+            EXTREME -> displayText("最强", "Strongest", "最強", "最強", "最強")
         }
 
     companion object {
@@ -313,11 +255,7 @@ enum class CardRefractionLevel(
     }
 }
 
-/**
- * 玻璃边缘厚度档位：**乘在** `SoftGlassStyle.edgeWidth`（文件内默认 60px）上的倍率。
- *
- * 只改倍率、不改默认值 —— 换档不会让别处跟着变。⚠ 按 ordinal 落盘，顺序不能改。
- */
+/** 玻璃边缘厚度倍率（乘在 edgeWidth 上）；只改倍率不动默认值，按 ordinal 落盘顺序不能改。 */
 enum class CardEdgeThickness(val scale: Float) {
     SMALLER(0.8f),
     DEFAULT(1.0f),
@@ -326,10 +264,10 @@ enum class CardEdgeThickness(val scale: Float) {
 
     val label: String
         get() = when (this) {
-            SMALLER -> if (DisplayLang.isZh) "较小" else "Smaller"
-            DEFAULT -> if (DisplayLang.isZh) "默认" else "Default"
-            LARGER -> if (DisplayLang.isZh) "较大" else "Larger"
-            LARGEST -> if (DisplayLang.isZh) "最大" else "Largest"
+            SMALLER -> displayText("较小", "Smaller", "較小", "較小", "小さめ")
+            DEFAULT -> displayText("默认", "Default", "預設", "預設", "デフォルト")
+            LARGER -> displayText("较大", "Larger", "較大", "較大", "大きめ")
+            LARGEST -> displayText("最大", "Largest", "最大", "最大", "最大")
         }
 
     companion object {

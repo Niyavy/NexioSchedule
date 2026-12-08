@@ -22,26 +22,11 @@ import platform.UniformTypeIdentifiers.UTTypePlainText
 import platform.darwin.NSObject
 
 /**
- * iOS 的文件选择 / 另存为实现（对应 Android 的 SAF 包装）。
- *
- * ## 映射关系
- *
- * | 接口 | iOS |
- * |---|---|
- * | [openTextFile] | `UIDocumentPickerViewController(forOpeningContentTypes:)` + 安全作用域读取 |
- * | [saveTextFile] | 先写临时文件，再 `forExportingURLs:`（系统负责拷到用户选的位置） |
- *
- * ## 两个必须记的点
- *
- * 1. **delegate 是 weak**（`UIDocumentPickerViewController.delegate`）：对象必须由本类**强引用**
- *    持有（`openDelegate` / `exportDelegate`），否则 picker 一弹出来就被回收，回调永远不来
- *    （表现为「选完文件没反应」）。
- * 2. **安全作用域资源**：`forOpeningContentTypes` 选出来的 URL 在 app 沙箱外，
- *    读之前必须 `startAccessingSecurityScopedResource()`、读完 `stop...`；
- *    漏了会读到 nil（不是抛异常，是静默失败）。
- *
- * 编码：Android 侧是 `bufferedReader()` 默认 UTF-8，这里同 UTF-8；额外补一条 GB18030
- * 兜底（国内教务导出的文件常见），失败才回调 null。
+ * iOS 文件选择/另存实现（对应 Android SAF 包装）。映射：[openTextFile] → `UIDocumentPickerViewController(forOpeningContentTypes:)` + 安全作用域读；
+ * [saveTextFile] → 先写临时文件再 `forExportingURLs:`（系统拷到用户选的位置）。
+ * `UIDocumentPickerViewController.delegate` 是弱引用，由 `openDelegate`/`exportDelegate` 强引用持有，否则 picker 被回收、回调不来；
+ * 选出的 URL 在沙箱外，读前 `startAccessingSecurityScopedResource()`、读完 `stop...`，漏了会静默读到 nil。
+ * 编码同 Android 的 UTF-8，另补 GB18030 兜底（国内教务导出常见），失败才回调 null。
  */
 class IosScheduleFileController : ScheduleFileController {
 
@@ -74,7 +59,7 @@ class IosScheduleFileController : ScheduleFileController {
         // 走 ByteArray → NSData（同 NsFileAppFile.writeBytes），不碰 NSString 编码转换
         val written = content.encodeToByteArray().toNSData().writeToFile(tmpPath, atomically = true)
         if (!written) {
-            showToast(L("导出失败：无法写入临时文件", "Export failed: cannot write the temporary file")())
+            showToast(L("导出失败：无法写入临时文件", "Export failed: cannot write the temporary file", "匯出失敗：無法寫入臨時檔案", "導出失敗：無法寫入臨時檔案", "書き出しに失敗しました：一時ファイルに書き込めません")())
             return
         }
         val url = NSURL.fileURLWithPath(tmpPath)
@@ -92,7 +77,7 @@ class IosScheduleFileController : ScheduleFileController {
     private fun present(picker: UIDocumentPickerViewController) {
         val host = IosUiHost.topViewController()
         if (host == null) {
-            showToast(L("导入失败：无法打开文件选择器", "Import failed: cannot open the file picker")())
+            showToast(L("导入失败：无法打开文件选择器", "Import failed: cannot open the file picker", "匯入失敗：無法開啟檔案選擇器", "導入失敗：無法打開檔案選擇器", "読み込みに失敗しました：ファイルピッカーを開けません")())
             openDelegate = null
             exportDelegate = null
             return
@@ -110,12 +95,12 @@ class IosScheduleFileController : ScheduleFileController {
         try {
             val data = NSData.dataWithContentsOfURL(url)
             if (data == null) {
-                showToast(L("导入失败：无法读取文件", "Import failed: cannot read the file")())
+                showToast(L("导入失败：无法读取文件", "Import failed: cannot read the file", "匯入失敗：無法讀取檔案", "導入失敗：無法讀取檔案", "読み込みに失敗しました：ファイルを読み取れません")())
                 return null
             }
             return data.toByteArray().decodeToString()
         } catch (e: Exception) {
-            showToast(L("导入失败：%s", "Import failed: %s")(e.message ?: ""))
+            showToast(L("导入失败：%s", "Import failed: %s", "匯入失敗：%s", "導入失敗：%s", "インポートに失敗：%s")(e.message ?: ""))
             return null
         } finally {
             if (scoped) url.stopAccessingSecurityScopedResource()

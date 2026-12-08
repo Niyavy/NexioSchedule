@@ -33,7 +33,7 @@ object IslandNotificationHelper {
     private val CHANNEL_NAME: String get() = AndroidNotifStr.channelIslandName()
     private const val KEY_ISLAND_EXPAND_GLOW_ENABLED = "island_expand_glow_enabled"
     /**
-     * 光效默认关闭。⚠ 必须与 `PreferenceSettingsScreen` 里这个开关的初值一致 ——
+     * 光效默认关闭，与 `PreferenceSettingsScreen` 里该开关的初值一致。
      */
     private const val DEFAULT_ISLAND_EXPAND_GLOW = false
     // 课中提醒：到点后「已上课」替换为模板6进度卡片
@@ -252,7 +252,7 @@ object IslandNotificationHelper {
 
     fun isInClassReminderEnabled(context: Context): Boolean {
         // 与原生实况共用 CourseReminderHelper 的统一课中开关
-        return CourseReminderHelper.isInClassEnabled(context)
+        return CourseReminderHelper.isInClassEnabled()
     }
 
     fun isInClassNotificationId(notificationId: Int): Boolean =
@@ -959,7 +959,7 @@ object IslandNotificationHelper {
         val state = IslandState.snapshot(context, effectiveTestMode)
         val startMillis = state?.startMillis ?: System.currentTimeMillis()
         val endMillis = state?.endMillis ?: 0L
-        val inClassOn = CourseReminderHelper.isInClassEnabled(context)
+        val inClassOn = CourseReminderHelper.isInClassEnabled()
         // 与入参取或：state 存着课前那一刻的判定，兜住旧闹钟/漏传
         val effectiveCustomTime = isCustomTime || state?.isCustomTime == true
 
@@ -987,7 +987,7 @@ object IslandNotificationHelper {
                 )
                 return
             }
-            val showNow = CourseReminderHelper.shouldShowInClassNow(context, startMillis, endMillis)
+            val showNow = CourseReminderHelper.shouldShowInClassNow(startMillis, endMillis)
             if (showNow) {
                 // 已进「全程 / 距下课 N 分钟」窗口：切课中卡
                 sendInClassIslandNotification(

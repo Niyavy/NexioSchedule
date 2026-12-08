@@ -2,6 +2,7 @@ package com.haooz.chedule.data
 
 import com.haooz.chedule.data.platform.AppInfo
 import com.haooz.chedule.data.platform.DeviceInfo
+import com.haooz.chedule.data.platform.PrivacyConsent
 import com.haooz.chedule.data.platform.StatsReporter
 import com.haooz.chedule.data.platform.currentDeviceInfo
 import com.haooz.chedule.data.storage.AppStorage
@@ -16,20 +17,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * 上报负载的**字段契约**测试。
- *
- * `device_id` / `event_type` / `timestamp` / `app_version` / `device_model` /
- * `brand` / `manufacturer` / `android_version` / `sdk_level` 这九个键是
- * **服务端既有统计口径**。迁移中把任意一个改名或漏掉，客户端不会报错，
- * 只表现为「服务端某维度数据突然归零/变成 unknown」—— 属极难发现的静默故障。
- *
- * 所以断言的价值不在于测逻辑，而在于**锁住字段名**：谁改字段，测试立刻红。
- *
- * ## 测试隔离说明
- *
- * [com.haooz.chedule.data.platform.StatsReporter] 是 object，内部 `deviceId` 有内存缓存。
- * 整个测试类共用一个 [com.haooz.chedule.data.storage.InMemoryKeyValueStore] 实例，
- * 避免 install 标记与其它用例互相干扰。
+ * 上报负载的字段契约：锁住服务端既有统计口径的九个键 —— `device_id` / `event_type` / `timestamp` / `app_version` / `device_model` / `brand` / `manufacturer` / `android_version` / `sdk_level`，改名或漏掉会导致服务端维度数据静默归零。
+ * 隔离：[com.haooz.chedule.data.platform.StatsReporter] 是 object 且 `deviceId` 有内存缓存，全类共用一个 [com.haooz.chedule.data.storage.InMemoryKeyValueStore] 实例，避免 install 标记互相干扰。
  */
 class StatsReporterPayloadTest {
 
@@ -40,6 +29,8 @@ class StatsReporterPayloadTest {
     @BeforeTest
     fun setUp() {
         AppStorage.init { sharedStore }
+        // 负载装配有同意闸门；契约测试默认按「已同意」跑，未同意分支另有用例覆盖。
+        PrivacyConsent.setConsented()
         AppInfo.init("1.6.5-test")
         // StatsReporter 是全局 object，deviceId 会跨测试类残留；
         // 而别的测试类可能已把 AppStorage 指向另一个存储 —— 不清就会假失败。
@@ -137,6 +128,30 @@ class StatsReporterPayloadTest {
         StatsReporter.resetForTest()
         val second = payload("active").optString("device_id")
         assertEquals(first, second)
+    }
+
+    /** 合规：未同意时负载里不能出现任何设备信息，且不能读到稳定设备标识。 */
+    @Test
+    fun `未同意时负载不含设备信息`() {
+        PrivacyConsent.revoke()
+        val obj = payload("install")
+        assertEquals("", obj.optString("device_id"))
+        assertEquals("", obj.optString("device_model"))
+        assertEquals("", obj.optString("brand"))
+        assertEquals("", obj.optString("manufacturer"))
+        assertEquals("", obj.optString("android_version"))
+        assertEquals(0, obj.optInt("sdk_level", -1))
+    }
+
+    /** 同意前不得读 ANDROID_ID；同意后同一进程仍应拿到平台标识。 */
+    @Test
+    fun `未同意时 ensureDeviceId 返回空`() {
+        PrivacyConsent.revoke()
+        StatsReporter.resetForTest()
+        assertEquals("", StatsReporter.ensureDeviceId())
+
+        PrivacyConsent.setConsented()
+        assertTrue(StatsReporter.ensureDeviceId().isNotBlank())
     }
 
     @Test

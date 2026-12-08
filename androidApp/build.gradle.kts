@@ -1,4 +1,3 @@
-import org.gradle.api.artifacts.ModuleDependency
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Properties
@@ -8,16 +7,20 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val keystorePropertiesProvider = providers.fileContents(
+// ── 签名：Gradle property → 环境变量 → keystore.properties ───────────────────
+
+val keystoreProperties = providers.fileContents(
     rootProject.layout.projectDirectory.file("keystore.properties"),
 ).asText.map { text -> Properties().apply { text.reader().use { load(it) } } }
 
 fun keyMaterial(name: String): String? =
     (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv(name)?.takeIf { it.isNotBlank() }
-        ?: keystorePropertiesProvider.orNull?.getProperty(name)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.orNull?.getProperty(name)?.takeIf { it.isNotBlank() }
 
-val signingStoreFile = keyMaterial("RELEASE_STORE_FILE")?.let { rootProject.file(it) }?.takeIf { it.isFile }
+val signingStoreFile = keyMaterial("RELEASE_STORE_FILE")
+    ?.let { rootProject.file(it) }
+    ?.takeIf { it.isFile }
 val hasSigningKey = signingStoreFile != null
 
 android {
@@ -28,16 +31,16 @@ android {
         applicationId = "com.haooz.chedule"
         minSdk = 26
         targetSdk = 37
-        versionCode = 173
-        versionName = "1.7.3-1120"
+        versionCode = 201
+        versionName = "2.0.0-1207"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += "arm64-v8a"
         }
     }
 
     signingConfigs {
-        // 只在钥匙存在时创建，否则 assembleRelease 会因 storeFile 为空失败
+        // 只有钥匙存在时才创建，否则 assembleRelease 会因 storeFile 为空失败。
         if (hasSigningKey) {
             create("haooz") {
                 storeFile = signingStoreFile
@@ -55,18 +58,17 @@ android {
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
         }
-        // 与 release 同签名，才能 adb install -r 覆盖安装、保留 data
+        // debug 与 release 同签名，才能覆盖安装并保留 data。
         debug {
             if (hasSigningKey) signingConfig = signingConfigs.getByName("haooz")
         }
     }
+
     packaging {
-        dex {
-            useLegacyPackaging = true
-        }
+        dex.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"
@@ -76,10 +78,12 @@ android {
             excludes += "/META-INF/NOTICE.txt"
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
     buildFeatures {
         compose = true
         aidl = true
@@ -91,24 +95,20 @@ composeCompiler {
     stabilityConfigurationFiles.set(listOf(project.layout.projectDirectory.file("compose-stability.conf")))
 }
 
-// miuix 控件已由 NexioUI 替代；排除传递依赖里的 miuix-ui，避免 R8 重复定义
+// miuix 已由 NexioUI 替代；排除传递依赖，避免 R8 重复定义。
 configurations.all {
     exclude(group = "top.yukonga.miuix.kmp", module = "miuix-ui-android")
-    // 圆角已统一到 :softglass，squircle 只被 navigation3 传递进来
     exclude(group = "top.yukonga.miuix.kmp", module = "miuix-squircle")
 }
 
 dependencies {
     implementation(project(":core"))
-
     implementation(project(":ui-shared"))
-
-    implementation("com.github.HaoZai000.SoftGlass:softglass:0.1.3")
+    implementation(libs.softglass)
 
     // 小米穿戴（手表 interconnect）
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar"))))
 
-    // 统一管理所有 Compose 库版本
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.ui)
@@ -120,57 +120,56 @@ dependencies {
 
     // 桌面版视口必须在页面脚本前注入
     implementation(libs.androidx.webkit)
-
     // 返回键事件（NexioUI 的 NavigationBack 依赖）
     implementation(libs.navigationevent.compose)
 
-    // AGSL 运行时注解 / Monet 取色
-    implementation("org.jetbrains:annotations:26.1.0")
+    // AGSL 注解 / Monet 取色
+    implementation(libs.annotations)
     implementation(libs.materialKolor.utilities)
 
     implementation(libs.gson)
 
-    // Shizuku 运行时服务调用
+    // 内置 baseline profile，降低首开 JIT 抖动
+    implementation(libs.androidx.profileinstaller)
+
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
-
     implementation(libs.okhttp)
+    // 云端 MCP 客户端单测（OkHttp 拦截器模拟服务器，不发真实请求）
+    testImplementation("junit:junit:4.13.2")
 
-    // Layout Inspector
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
 
-// Release 构建时拉最新内置索引进 assets（不缓存）：拾光 pb + edu-ai-dock json
+// ── 教务索引：仅在 release 资产合并前拉取 ────────────────────────────────────
+
 tasks.register<DefaultTask>("downloadEduIndex") {
     group = "eduimport"
-    description = "每次 Release 构建拉取最新 school_index.pb 与 school_index_ai.json 到 assets/eduloader"
-    val assetsDir = project.layout.projectDirectory.dir("src/main/assets/eduloader").asFile
-    outputs.upToDateWhen { false } // 每次都重新拉，不缓存
+    description = "拉取最新 school_index.pb 与 school_index_ai.json 到 assets/eduloader"
+    val assetsDir = layout.projectDirectory.dir("src/main/assets/eduloader").asFile
+    // 在配置阶段取值：任务动作里引用 libs/script receiver 会把 Project 捕获进配置缓存。
+    val okhttpUserAgent = "okhttp/${libs.versions.okhttp.get()}"
+    outputs.upToDateWhen { false }
     doLast {
         assetsDir.mkdirs()
 
-        // 按顺序尝试多个源；失败不阻断构建，保留现有内置索引
         fun fetch(fileName: String, urls: List<String>) {
             val target = assetsDir.resolve(fileName)
             for (url in urls) {
                 try {
-                    val connection = (
-                            URL(url).openConnection() as HttpURLConnection).apply {
+                    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", "okhttp/4.12.0")
+                        setRequestProperty("User-Agent", okhttpUserAgent)
                         setRequestProperty("Accept", "*/*")
                         connectTimeout = 15_000
                         readTimeout = 30_000
                     }
-                    val contentType = connection.contentType?.lowercase() ?: ""
-                    if (contentType.contains("text/html")) {
-                        // 被反爬拦截时 gitee 返回 HTML 挑战页，不能进 assets
+                    if (connection.contentType?.lowercase()?.contains("text/html") == true) {
+                        // 反爬时会返回 HTML 挑战页，不能写进 assets。
                         throw RuntimeException("返回了 HTML 页面（可能被反爬拦截）")
                     }
-                    connection.inputStream.use { inbound ->
-                        target.outputStream().use { outbound ->
-                            inbound.copyTo(outbound)
-                        }
+                    connection.inputStream.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
                     }
                     println("[EduIndex] 已拉取 $fileName -> ${target.absolutePath}")
                     return
@@ -195,11 +194,67 @@ tasks.register<DefaultTask>("downloadEduIndex") {
     }
 }
 
-// 仅 Release 打包资产时拉取；configureEach 惰性挂依赖，避免急切解析。
-tasks.configureEach {
-    if (name == "mergeReleaseAssets") {
-        dependsOn("downloadEduIndex")
+// ── Rust JNI 本机库 ──────────────────────────────────────────────────────────
+
+val rustCargoDir = rootProject.layout.projectDirectory.dir("native/nexio-native")
+
+val rustCargoBinary: String? = sequenceOf(
+    System.getenv("CARGO_HOME")?.let { File(it, "bin/cargo") },
+    File(System.getProperty("user.home"), ".cargo/bin/cargo"),
+).filterNotNull().firstOrNull { it.canExecute() }?.absolutePath
+
+val rustNdkDir: File? = sequenceOf(
+    System.getenv("ANDROID_NDK_HOME"),
+    System.getenv("ANDROID_NDK_ROOT"),
+).filterNotNull().map(::File).firstOrNull { it.isDirectory }
+    ?: File(
+        System.getenv("ANDROID_HOME")
+            ?: File(System.getProperty("user.home"), "Library/Android/sdk").absolutePath,
+        "ndk",
+    ).listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name }
+
+val rustJniLibsDir = layout.buildDirectory.dir("rustJniLibs")
+
+val buildRustJniLibs = tasks.register<Exec>("buildRustJniLibs") {
+    group = "rust"
+    description = "用 cargo-ndk 编译 libnexio_native.so（arm64-v8a）"
+    workingDir = rustCargoDir.asFile
+    inputs.dir(rustCargoDir.dir("src"))
+    inputs.file(rustCargoDir.file("Cargo.toml"))
+    outputs.dir(rustJniLibsDir)
+    environment("ANDROID_NDK_HOME", rustNdkDir?.absolutePath ?: "")
+    commandLine(
+        rustCargoBinary ?: "cargo",
+        "ndk", "-t", "arm64-v8a", "--platform", "26",
+        "-o", rustJniLibsDir.get().asFile.absolutePath,
+        "build", "--release",
+    )
+}
+
+// Rust 本地库是运行时必需项：缺工具链时在 preBuild 直接失败。
+// 只在配置阶段禁用任务，保证 `gradlew tasks` / IDE 同步不受影响。
+if (rustCargoBinary == null || rustNdkDir == null) {
+    buildRustJniLibs.configure { enabled = false }
+    tasks.configureEach {
+        if (name == "preBuild") {
+            doFirst {
+                throw GradleException(
+                    "缺少 cargo 或 Android NDK，无法编译 libnexio_native.so。" +
+                        "请安装 Rust + cargo-ndk + Android NDK 后重试。",
+                )
+            }
+        }
     }
 }
 
+android {
+    // 本机库从构建目录并入，不往源码树写 .so。
+    sourceSets["main"].jniLibs.srcDir(rustJniLibsDir.get().asFile)
+}
 
+tasks.configureEach {
+    when (name) {
+        "mergeReleaseAssets" -> dependsOn("downloadEduIndex")
+        "preBuild" -> dependsOn(buildRustJniLibs)
+    }
+}

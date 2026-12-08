@@ -1,23 +1,15 @@
 package com.haooz.chedule.data.repo
 
-import com.haooz.chedule.data.backup.decodeCourses
-import com.haooz.chedule.data.holiday.HolidayManager
-import com.haooz.chedule.data.backup.decodeScheduleFolders
 import com.haooz.chedule.data.backup.decodeStringList
-import com.haooz.chedule.data.backup.encodeCourses
 import com.haooz.chedule.data.backup.encodeStringList
-import com.haooz.chedule.data.model.Course
+import com.haooz.chedule.data.holiday.HolidayManager
 import com.haooz.chedule.data.model.TimeConfig
 import com.haooz.chedule.data.platform.NexioLog
-import com.haooz.chedule.data.repo.CourseRepository.Companion.KEY_CLASS_START_TIME
-import com.haooz.chedule.data.repo.CourseRepository.Companion.KEY_COURSES
+import com.haooz.chedule.data.repo.CourseRepository.Companion.DEFAULT_FOLDER_ID
+import com.haooz.chedule.data.repo.CourseRepository.Companion.DEFAULT_FOLDER_NAME
 import com.haooz.chedule.data.repo.CourseRepository.Companion.KEY_CURRENT_SCHEDULE_ID
-import com.haooz.chedule.data.repo.CourseRepository.Companion.KEY_CURRENT_WEEK
-import com.haooz.chedule.data.repo.CourseRepository.Companion.KEY_SCHEDULE_FOLDERS
+import com.haooz.chedule.data.repo.CourseRepository.Companion.KEY_DEFAULT_FOLDER_MIGRATED
 import com.haooz.chedule.data.repo.CourseRepository.Companion.KEY_SCHEDULE_NAMES
-import com.haooz.chedule.data.repo.CourseRepository.Companion.KEY_TEACHING_WEEK_REORGANIZATIONS
-import com.haooz.chedule.data.repo.CourseRepository.Companion.SCHEDULE_KEY_PREFIX
-import com.haooz.chedule.data.repo.CourseRepository.Companion.SCHEDULE_TIME_CONFIG_PREFIX
 import com.haooz.chedule.data.storage.CourseRowStore
 import com.haooz.chedule.data.storage.KeyValueStore
 import com.haooz.chedule.data.storage.ScheduleFolder
@@ -31,13 +23,10 @@ import kotlin.time.Clock
 /**
  * 课表目录：有哪些课表、当前看哪张、文件夹怎么分组。
  *
- * 只碰「目录」这一层：课表的存在与名字（`schedule_names` + `schedule.id`）、当前选中项、
- * 文件夹。课程内容、作息内容都不在这里 —— 新建课表只是建一行、配一套作息，
- * 不写任何课程。
+ * 只碰「目录」这一层：课表名与存在性（`schedule_names` + `schedule.id`）、当前选中项、文件夹。
  *
- * 改名与删除是这里唯一危险的操作，顺序固定为**先动行表、再动键值**：
- * 行表那步失败时键值还停在旧状态，重试仍然是完整的一次操作；反过来会留下
- * 「新名字下既没有行也没有课程」的空壳。
+ * 改名与删除的顺序固定为**先动行表、再动键值**：行表那步失败时键值还停在旧状态，
+ * 重试仍然是完整的一次操作。
  */
 internal class ScheduleCatalog(private val host: Host) {
 
@@ -63,11 +52,6 @@ internal class ScheduleCatalog(private val host: Host) {
         fun getTimeConfig(id: Long): TimeConfig
 
         fun getScheduleTimeConfigId(scheduleId: String): Long
-
-        /** 改名时要逐条搬运旧 blob，坏数据不能顺手清洗 —— 那会把原数据盖成空壳。 */
-        fun coursesJsonLooksValid(json: String): Boolean
-
-        fun sanitizeCourses(courses: List<Course>): List<Course>
     }
 
     @Volatile
@@ -91,16 +75,12 @@ internal class ScheduleCatalog(private val host: Host) {
     fun getScheduleNames(): List<String> {
         namesCache?.let { return it }
         val json = host.prefs.getStringOrNull(KEY_SCHEDULE_NAMES)
-        val names = try {
-            if (json.isNullOrBlank()) {
-                listOf(DEFAULT_SCHEDULE_NAME)
-            } else {
-                runCatching { decodeStringList(json) }.getOrNull()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: listOf(DEFAULT_SCHEDULE_NAME)
-            }
-        } catch (_: Exception) {
+        val names = if (json.isNullOrBlank()) {
             listOf(DEFAULT_SCHEDULE_NAME)
+        } else {
+            runCatching { decodeStringList(json) }.getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: listOf(DEFAULT_SCHEDULE_NAME)
         }
         namesCache = names
         return names
@@ -168,43 +148,21 @@ internal class ScheduleCatalog(private val host: Host) {
             names.add(name)
             saveScheduleNames(names)
         }
-        val currentPrefix = "$SCHEDULE_KEY_PREFIX${currentId}_"
-        val newPrefix = "$SCHEDULE_KEY_PREFIX${name}_"
-        // 先在外面复制作息：addTimeConfig 自己会提交一次 prefs，嵌套进 edit 块会打乱写入顺序
+        // 先在外面复制作息：addTimeConfig 自己会提交一次事务，嵌套在别的写操作里会打乱顺序
         val duplicatedConfigId = host.addTimeConfig(
             host.getTimeConfig(host.getScheduleTimeConfigId(currentId)).copy(id = 0L, name = name),
         )
-        host.prefs.edit {
-            for ((key, value) in host.prefs.all()) {
-                if (!key.startsWith(currentPrefix)) continue
-                val settingName = key.removePrefix(currentPrefix)
-                // 课程与教学周规则不跟过来：新学期是空表
-                if (settingName == KEY_COURSES || settingName == KEY_TEACHING_WEEK_REORGANIZATIONS) {
-                    continue
-                }
-                val newKey = "$newPrefix$settingName"
-                when (value) {
-                    is Int -> putInt(newKey, value)
-                    is Boolean -> putBoolean(newKey, value)
-                    is String -> putString(newKey, value)
-                    is Float -> putFloat(newKey, value)
-                    is Long -> putLong(newKey, value)
-                    is Set<*> -> {
-                        @Suppress("UNCHECKED_CAST")
-                        putStringSet(newKey, value as Set<String>)
-                    }
-                }
-            }
-            putString("$newPrefix$KEY_CLASS_START_TIME", todayLocalDate().formatSlashDate())
-            putInt("$newPrefix$KEY_CURRENT_WEEK", 1)
-            remove("$newPrefix$KEY_TEACHING_WEEK_REORGANIZATIONS")
-        }
-        // 绑定必须落在 edit 块外面：它写的是另一张表（另一个事务）
         host.setScheduleTimeConfigId(name, duplicatedConfigId)
-        // 设置的真相是 schedule 行
+        // 设置的真相就是 schedule 行：开课日重置为今天、当前周回到第 1 周，其余照抄。
+        // 课程与重组规则不跟过来 —— 新学期是空表。
         host.rowStore()?.let { rows ->
             rows.settingsOf(currentId)?.let { src ->
-                rows.writeSettings(name, currentWeek = null, totalWeeks = src.totalWeeks, classStart = null)
+                rows.writeSettings(
+                    name,
+                    currentWeek = 1,
+                    totalWeeks = src.totalWeeks,
+                    classStart = todayLocalDate().formatSlashDate(),
+                )
             }
             rows.displaySettingsOf(currentId)?.let { srcDisplay ->
                 rows.writeSmartWeekend(name, srcDisplay.smartWeekend)
@@ -234,15 +192,6 @@ internal class ScheduleCatalog(private val host: Host) {
         saveScheduleNames(names)
         // 文件夹里的引用要一起清，否则留下幽灵条目（备份也会把它带走）
         rewriteScheduleNameInFolders(name, newName = null)
-        val prefix = "$SCHEDULE_KEY_PREFIX${name}_"
-        host.prefs.edit {
-            for (key in host.prefs.all().keys) {
-                if (key.startsWith(prefix)) remove(key)
-            }
-            // 绑定键不匹配 schedule_{名}_ 前缀，得单独删镜像；权威绑定已随行表级联删掉
-            remove("$SCHEDULE_TIME_CONFIG_PREFIX$name")
-        }
-        // 刚绕过 setter 直接改了 prefs
         host.invalidateAllCaches()
         HolidayManager.onScheduleDeleted(name)
         if (getCurrentScheduleId() == name) setCurrentScheduleId(names.first())
@@ -252,8 +201,7 @@ internal class ScheduleCatalog(private val host: Host) {
     }
 
     fun renameSchedule(oldName: String, newName: String): List<String> {
-        // 同名短路：下面搬键的循环是「put 新键 → remove 旧键」，同名时等于写完自己删掉，
-        // 一次同名改名就能清空这张课表在 prefs 里的全部键。
+        // 同名短路：以课表名为主键，同名改名等于 REPLACE 自己，课程会被级联删光
         if (oldName == newName) return getScheduleNames()
         val names = getScheduleNames().toMutableList()
         val index = names.indexOf(oldName)
@@ -272,63 +220,12 @@ internal class ScheduleCatalog(private val host: Host) {
             saveScheduleNames(names)
             // 文件夹里的旧名跟着改，否则新名字会跑到根目录
             rewriteScheduleNameInFolders(oldName, newName)
-            migratePrefixedKeys(oldName, newName)
-            // 镜像绑定键不匹配上面前缀，单独搬；权威绑定由上面那次 renameSchedule 连行带走
-            val oldBoundKey = "$SCHEDULE_TIME_CONFIG_PREFIX$oldName"
-            if (host.prefs.contains(oldBoundKey)) {
-                val boundId = host.prefs.getLong(oldBoundKey, 0L)
-                host.prefs.edit {
-                    putLong("$SCHEDULE_TIME_CONFIG_PREFIX$newName", boundId)
-                    remove(oldBoundKey)
-                }
-            }
             host.invalidateAllCaches()
             HolidayManager.onScheduleRenamed(oldName, newName)
             HolidayManager.notifyScheduleSwitched()
         }
         host.notifySettingsChanged()
         return names
-    }
-
-    /** 把 `schedule_{旧名}_*` 整批搬到新名字下。课表 blob 里的 scheduleId 也要一起改。 */
-    private fun migratePrefixedKeys(oldName: String, newName: String) {
-        val oldPrefix = "$SCHEDULE_KEY_PREFIX${oldName}_"
-        val newPrefix = "$SCHEDULE_KEY_PREFIX${newName}_"
-        host.prefs.edit {
-            for ((key, value) in host.prefs.all()) {
-                if (!key.startsWith(oldPrefix)) continue
-                val suffix = key.removePrefix(oldPrefix)
-                val newKey = "$newPrefix$suffix"
-                when (value) {
-                    is Int -> putInt(newKey, value)
-                    is Boolean -> putBoolean(newKey, value)
-                    is String -> {
-                        putString(newKey, movedStringValue(suffix, value, newName))
-                    }
-
-                    is Float -> putFloat(newKey, value)
-                    is Long -> putLong(newKey, value)
-                    is Set<*> -> {
-                        @Suppress("UNCHECKED_CAST")
-                        putStringSet(newKey, value as Set<String>)
-                    }
-                }
-                remove(key)
-            }
-        }
-    }
-
-    private fun movedStringValue(suffix: String, value: String, newName: String): String {
-        if (suffix != KEY_COURSES) return value
-        // 坏 JSON 原样搬：清洗后写回会变成空壳课，把原数据永久盖掉
-        if (!host.coursesJsonLooksValid(value)) return value
-        return try {
-            // 旧 JSON 字段可能为 null，直接 copy() 会 NPE
-            val courses = host.sanitizeCourses(decodeCourses(value))
-            encodeCourses(courses.map { it.copy(scheduleId = newName) })
-        } catch (_: Exception) {
-            value
-        }
     }
 
     /**
@@ -338,20 +235,13 @@ internal class ScheduleCatalog(private val host: Host) {
      * 条件恒为 false，幽灵引用会留在库里并被备份带走。
      */
     private fun rewriteScheduleNameInFolders(oldName: String, newName: String?) {
-        val json = host.prefs.getStringOrNull(KEY_SCHEDULE_FOLDERS) ?: return
-        val folders = try {
-            decodeScheduleFolders(json)
-        } catch (_: Exception) {
-            return
-        }
+        val folders = getScheduleFolders()
         if (folders.none { oldName in it.schedules }) return
         saveScheduleFolders(
             folders.map { folder ->
                 if (oldName !in folder.schedules) folder
                 else folder.copy(
-                    schedules = folder.schedules
-                        .map { if (it == oldName) newName else it }
-                        .filterNotNull(),
+                    schedules = folder.schedules.mapNotNull { if (it == oldName) newName else it },
                 )
             },
         )
@@ -366,7 +256,6 @@ internal class ScheduleCatalog(private val host: Host) {
     fun getScheduleFolders(): List<ScheduleFolder> {
         foldersCache?.let { return it }
         val allNames = getScheduleNames()
-        // 只认表：迁移会把 prefs 里那份 JSON 删掉
         val stored = host.rowStore()?.let { rows -> runCatching { rows.folders() }.getOrNull() }
             .orEmpty()
         val seen = mutableSetOf<String>()
@@ -387,6 +276,35 @@ internal class ScheduleCatalog(private val host: Host) {
         val result = byId.values.toList()
         foldersCache = result
         return result
+    }
+
+    /**
+     * 首次使用时把现有课表收进「默认文件夹」，只跑一次（标记 `default_folder_migrated`）。
+     *
+     * 恢复旧备份会清掉标记再跑：已有同 id 文件夹必须**并入**而不是再 add，
+     * 否则 LazyColumn 的 key 冲突会直接闪退。
+     */
+    fun migrateIntoDefaultFolder() {
+        if (host.prefs.getBoolean(KEY_DEFAULT_FOLDER_MIGRATED, false)) return
+        val names = getScheduleNames()
+        val folders = getScheduleFolders().toMutableList()
+        val ungrouped = if (folders.isEmpty()) {
+            names
+        } else {
+            names.filter { name -> folders.none { name in it.schedules } }
+        }
+        if (ungrouped.isNotEmpty()) {
+            val index = folders.indexOfFirst { it.id == DEFAULT_FOLDER_ID }
+            if (index >= 0) {
+                val existing = folders[index]
+                val merged = (existing.schedules + ungrouped).distinct()
+                folders[index] = existing.copy(schedules = names.filter { it in merged })
+            } else {
+                folders.add(ScheduleFolder(DEFAULT_FOLDER_ID, DEFAULT_FOLDER_NAME, ungrouped))
+            }
+            saveScheduleFolders(folders)
+        }
+        host.prefs.edit { putBoolean(KEY_DEFAULT_FOLDER_MIGRATED, true) }
     }
 
     fun saveScheduleFolders(folders: List<ScheduleFolder>) {
@@ -469,8 +387,8 @@ internal class ScheduleCatalog(private val host: Host) {
 
     /** 课表所属文件夹 id；不在任何文件夹时返回 null。 */
     fun getFolderIdOfSchedule(scheduleName: String): String? {
-        for (folder in getScheduleFolders()) {
-            if (scheduleName in folder.schedules) return folder.id
+        for ((id, _, schedules) in getScheduleFolders()) {
+            if (scheduleName in schedules) return id
         }
         return null
     }

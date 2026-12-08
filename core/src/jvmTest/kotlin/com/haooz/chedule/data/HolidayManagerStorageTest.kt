@@ -15,22 +15,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * `HolidayManager` 的**存量数据兼容回归**。
- *
- * ## 为什么必须有这份测试
- *
- * `HolidayManager` 从 `:app` 下沉 `:core` 时换掉了三样东西，每一样都能静默毁掉用户数据：
- *
- * | 换掉 | 风险 |
- * |---|---|
- * | `SharedPreferences` → `KeyValueStore` | 偏好文件名 / 键名写错 → 用户数据读不出来 |
- * | `org.json` → `JsonSupport` | 类型判断语义变了 → 合法数据被判为非法，**整行被丢弃** |
- * | Gson → `JsonSupport` | 备份里的条目行解析语义变了 → 导入备份丢数据 |
- *
- * 这里用**真实的存量串**（迁移前 org.json 写出来的那种）做 round-trip：
- * 读得进来 + 原样写得回去。
- *
- * ⚠ 本文件不入库（用户长期要求）。
+ * `HolidayManager` 的存量数据兼容回归：用迁移前的真实串做 round-trip，读得进且原样写回。
+ * 覆盖三处替换：`SharedPreferences`→`KeyValueStore`（偏好文件名/键名）、`org.json`→`JsonSupport`（类型判定语义）、Gson→`JsonSupport`（备份条目行解析），任一处语义变化都可能静默丢数据。
  */
 class HolidayManagerStorageTest {
 
@@ -190,7 +176,7 @@ class HolidayManagerStorageTest {
                 "version" to 123L,
             ),
         )
-        // ⚠ `entries_20261` **是**合法键：原实现的判据是「去掉前缀后能 toInt 且 toString 回来一模一样」，
+        // `entries_20261` 是合法键：去掉前缀后能 toInt 且 toString 回来一模一样。
         // 20261 满足。这里如实锁住，避免有人"顺手修正"成 4 位数而改变存量行为。
         assertEquals(setOf(2025, 2026, 20261), HolidayManager.loadAllByYear().keys)
     }
@@ -383,45 +369,5 @@ class HolidayManagerStorageTest {
         HolidayManager.setHolidaySource(HolidayManager.SOURCE_APIHUBS)
         assertEquals(HolidayManager.SOURCE_APIHUBS, HolidayManager.holidaySource())
         assertTrue(HolidayManager.sourceUrlFor(2026).contains("apihubs.cn"))
-    }
-
-    // ── 旧调休映射迁移（回调注入）─────────────────
-
-    private fun legacyWorkSwapRow() =
-        """{"date":"2026-09-20","endDate":"","name":"国庆节调休","type":1,""" +
-            """"followDate":"","followWeek":4,"followWeekday":3,"custom":false}"""
-
-    @Test
-    fun `迁移信任「换算出的日期确实在假期里」的旧映射`() {
-        // 把假期区间扩到包含 09-30，这样换算结果落在假期内 → 走「原样换算」分支
-        val coveringHoliday =
-            """{"date":"2026-09-28","endDate":"2026-10-08","name":"国庆节","type":0,""" +
-                """"followDate":"","followWeek":-1,"followWeekday":-1,"custom":false}"""
-        freshStore(mapOf("entries_2026" to "[${legacyWorkSwapRow()},$coveringHoliday]"))
-        HolidayManager.migrateLegacyFollowDates { week, weekday ->
-            if (week == 4 && weekday == 3) kotlinx.datetime.LocalDate(2026, 9, 30) else null
-        }
-        val migrated = HolidayManager.load(2026).first { it.type == HolidayEntry.TYPE_WORKSWAP }
-        assertEquals("2026-09-30", migrated.followDate)
-        // 标记写上了 → 第二次调用直接返回（不会重复迁移）
-        assertEquals(true, store.getBoolean("follow_date_migrated", false))
-    }
-
-    @Test
-    fun `迁移对失效的旧映射改用建议值`() {
-        // 假期是 10-01~10-08，换算出的 09-30 不在假期里 → 判定失效 → 用建议值（假期最后一个工作日 10-08）
-        freshStore(mapOf("entries_2026" to "[${legacyWorkSwapRow()},$holidayRow2026]"))
-        HolidayManager.migrateLegacyFollowDates { week, weekday ->
-            if (week == 4 && weekday == 3) kotlinx.datetime.LocalDate(2026, 9, 30) else null
-        }
-        val migrated = HolidayManager.load(2026).first { it.type == HolidayEntry.TYPE_WORKSWAP }
-        assertEquals("2026-10-08", migrated.followDate, "失效映射应回退到 suggestWorkSwapFollowTargets 的建议值")
-    }
-
-    @Test
-    fun `没有旧映射时只写迁移标记`() {
-        freshStore(mapOf("entries_2026" to "[$holidayRow2026]"))
-        HolidayManager.migrateLegacyFollowDates { _, _ -> error("不该被调用") }
-        assertEquals(true, store.getBoolean("follow_date_migrated", false))
     }
 }

@@ -43,6 +43,7 @@ import com.haooz.chedule.ui.utils.HostNavigationState
 import com.haooz.chedule.ui.utils.HostOverlayContent
 import com.haooz.chedule.ui.utils.HostOverlayState
 import com.haooz.chedule.ui.utils.LocalHostNavigation
+import com.haooz.chedule.ui.utils.FallbackScreenCornerRadiusDp
 import com.haooz.chedule.ui.utils.LocalHostOverlays
 import com.haooz.chedule.ui.utils.LocalNativeDocumentChrome
 import com.haooz.chedule.ui.utils.NativeDocumentAction
@@ -112,8 +113,7 @@ class IosAppHost {
 
     fun navigateNativeDocument(routeId: String) {
         val route = AppRoute.fromId(routeId) ?: return
-        // ⚠ 只拦 UIKit 自己的转场状态（编辑器开着 / 转场中 / 有待处理的 pop）；绝不拦
-        // floatingOverlayActive（Compose 弹窗），否则「选适配器」弹窗里点学校会被静默吞掉（Android 无此 guard）。
+        // 只拦 UIKit 转场状态（编辑器/转场中/待处理 pop），不拦 floatingOverlayActive（Compose 弹窗），否则弹窗内点击会被吞。
         if (!route.isNativeDocument() || nativeContentOverlayActive ||
             nativeTransitionInFlight || requestedPopDepth != null
         ) return
@@ -151,10 +151,7 @@ class IosAppHost {
 
     /** UIKit reports the depth it actually displays after every settled transition (cancelled gestures included). */
     fun completeNativePop(depth: Int) {
-        // 出栈 = 销毁：**不缓存**它的 saveable 状态（同 AppNavHost 的 stateHolder.removeState），
-        // 否则重进这一页永远是上次的滚动位置；只放掉组合控制器。
-        // ⚠ 越界不 return：UIKit 报来的深度与这里对不上时也要收敛到「屏幕上还剩几层」，
-        // 否则旧 page 会永久留在栈里，重进时它的 controller 被原样复用 = 状态还在。
+        // 出栈即销毁，不缓存 saveable 状态（同 AppNavHost removeState），只清 controller；深度越界也要收敛到实际层数，否则旧 page 残留、controller 被复用。
         val target = depth.coerceIn(0, nativePages.size)
         while (nativePages.size > target) {
             val page = nativePages.removeAt(nativePages.lastIndex)
@@ -221,8 +218,7 @@ class IosAppHost {
 
     // ── 底部悬浮条（用系统控件渲染，见 Swift 侧 NativeDocumentNavigation）──
 
-    // ⚠ 只判本页有没有底栏：底栏属于页面内容，转场时应跟页面一起移动，
-    // 不能用 pageVisibleAndInteractive（会让它在转场中突然消失）。
+    // 只判本页有无底栏：底栏属于页面内容，转场时随页面移动，不用 pageVisibleAndInteractive（否则转场中消失）。
     fun nativePageBottomBarVisible(routeId: String): Boolean =
         nativePage(routeId).chrome.bottomBar != null
 
@@ -296,7 +292,7 @@ class IosAppHost {
                 CompositionLocalProvider(
                     LocalNativeDocumentChrome provides page.chrome,
                     LocalSaveableStateRegistry provides page.registry,
-                    // ⚠ 必须给：页里 navigate 读 LocalAppRouter，而它默认值是 error(...)
+                    // 需提供：页内 navigate 读 LocalAppRouter，其默认值为 error(...)。
                     LocalAppRouter provides router,
                 ) {
                     Surface(Modifier.fillMaxSize(), color = NexioTheme.colorScheme.surface) {
@@ -367,6 +363,9 @@ class IosAppHost {
     val selectedTab: Int get() = navigation.selectedTab
     val tabCount: Int get() = navigation.tabCount
     val shiftMode: Boolean get() = navigation.shiftMode
+    /** 课表页 / 今日页当前是否时间轴视图，原生「更多」菜单据此打勾。 */
+    val scheduleViewIsTimeline: Boolean get() = navigation.scheduleViewIsTimeline
+    val todayViewIsTimeline: Boolean get() = navigation.todayViewIsTimeline
     val showsNativeTabBar: Boolean get() = navigation.showsNativeTabBar
     val showsNativeHeader: Boolean get() = navigation.showsNativeHeader
     /** 主界面是否跑在平板（rail）布局：宿主据此收起栈底那根恒空的原生导航栏 */
@@ -477,9 +476,13 @@ class IosAppHost {
     fun performMainAction(actionId: String) {
         when (actionId) {
             "switchSchedule" -> navigation.onOpenSwitchSchedule?.invoke()
-            "jumpWeek" -> navigation.onJumpWeek?.invoke()
+            "scheduleViewWeek" -> navigation.onScheduleViewModeChange?.invoke(false)
+            "scheduleViewTimeline" -> navigation.onScheduleViewModeChange?.invoke(true)
+            "todayViewWeek" -> navigation.onTodayViewModeChange?.invoke(false)
+            "todayViewTimeline" -> navigation.onTodayViewModeChange?.invoke(true)
             "courseManage" -> navigation.onCourseManage?.invoke()
             "customize" -> navigation.onEnterCustomize?.invoke()
+            "jumpWeek" -> navigation.onJumpWeek?.invoke()
             "jumpToDate" -> navigation.onJumpToDate?.invoke()
         }
     }
@@ -549,11 +552,12 @@ class IosAppHost {
     }
 }
 
+/** 原生转场在 Compose 桥接首次写入前也按统一兜底值处理。 */
 private data class ScreenCornerRadiiPoints(
-    val topLeft: Double = 0.0,
-    val topRight: Double = 0.0,
-    val bottomRight: Double = 0.0,
-    val bottomLeft: Double = 0.0,
+    val topLeft: Double = FallbackScreenCornerRadiusDp.value.toDouble(),
+    val topRight: Double = FallbackScreenCornerRadiusDp.value.toDouble(),
+    val bottomRight: Double = FallbackScreenCornerRadiusDp.value.toDouble(),
+    val bottomLeft: Double = FallbackScreenCornerRadiusDp.value.toDouble(),
 )
 
 private data class NativeHostSnapshot(
@@ -599,7 +603,7 @@ private data class NativeDocumentChromeSnapshot(
     val secondaryEnabled: Boolean?,
     val secondaryBusy: Boolean?,
     val secondarySuccessful: Boolean?,
-    // ⚠ 底栏与「顶栏交给系统」也要进快照，否则变化不触发 Swift 刷新（底栏不出现 / 标题停在旧值）
+    // 底栏与「顶栏交给系统」也要进快照，否则变化不触发 Swift 刷新（底栏不出现 / 标题停在旧值）。
     val usesSystemHeader: Boolean,
     val bottomBarVisible: Boolean,
     val bottomTitle: String,
@@ -697,8 +701,7 @@ internal fun AppRoute.nativeDocumentTitle(): String? = when (this) {
     AppRoute.AiEduImport -> ChromeStr.aiEduImport()
     AppRoute.AiEduImportHistory -> ImportStr.aiEduHistoryTitle()
     AppRoute.AiEduPreview -> ImportStr.aiEduPreviewTitle()
-    // ⚠ 必须是原生文档：从「课表导出/导入/备份」这些原生文档页跳进来，
-    // 走 Compose 栈会被上面压着的原生文档挡住（表现为「点了没反应」）
+    // 须为原生文档：从导出/导入/备份等原生文档页跳入，走 Compose 栈会被上层原生文档挡住。
     AppRoute.EducationalImport -> ChromeStr.educationalImport()
     AppRoute.CourseManage -> SwitchStr.courseManage()
     AppRoute.Weather -> WeatherStr.title()

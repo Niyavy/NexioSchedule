@@ -5,47 +5,49 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import com.haooz.nexioui.motion.OobeQuartOutSoftStartEasing
-import com.haooz.nexioui.motion.SecondaryPageExitEasing
+import com.haooz.chedule.ui.utils.LocalContentFrozen
+import com.haooz.chedule.ui.utils.LocalPageVisible
 import com.haooz.chedule.ui.utils.PredictiveBackSettings
 import com.haooz.chedule.ui.utils.clipDuringTransition
 import com.haooz.chedule.ui.utils.rememberScreenCornerRadiiPx
 import com.haooz.chedule.ui.utils.skipDrawWhen
+import com.haooz.nexioui.motion.OobeQuartOutSoftStartEasing
+import com.haooz.nexioui.motion.SecondaryPageExitEasing
+import com.haooz.nexioui.navigationback.rememberNavigationBack
 import com.haooz.nexioui.window.toShape
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import com.haooz.nexioui.navigationback.rememberNavigationBack
 
 /**
- * 子页叠加层：整栈常驻组合，用一个进度驱动栈顶滑入滑出。
+ * 子页叠加层：整栈常驻组合，由单一进度驱动滑入滑出与视差。
  *
- * 栈内各层始终保持组合，pop 回去是活页而不是重建。转场只有进度 `p`：栈顶 `(1-p)×W`、
- * 直接下层 `-NAV_PARALLAX×p×W`、黑幕 `NAV_BG_DIM×p`；push 0→1 与 pop 1→0 共用同一公式，
- * 打断续播与手势跟手都依赖这一点。
- *
- * 返回手势走 `:miuix` 的 [rememberNavigationBack]（Android 实现基于 navigationevent，skiko 为空实现）。
- *
- * @param mainTransition 主界面（常驻底座）的首层进度；它不在此容器内，视差只能由宿主施加。
- * @param transitionState 外置的栈顶进度持有者，缺省内部自建。鸿蒙宿主用它逐帧读取进度。
+ * @param mainTransition 主界面首层进度，视差由宿主施加。
+ * @param transitionState 外置栈顶进度，鸿蒙宿主逐帧读取。
  */
 @Composable
 fun AppNavHost(
@@ -60,23 +62,21 @@ fun AppNavHost(
     val scope = rememberCoroutineScope()
     val progress = transitionState ?: rememberNavTransitionState(initialValue = 1f)
 
-    // 已出栈、但还要把退场动画播完的那一层。key 随路由一起存，销毁时栈可能已经又变过。
+    // 已出栈、仍在播放退场动画的层。
     var outgoing by remember { mutableStateOf<ExitingLayer?>(null) }
 
-    // 必须在 settleExit 之前取：收尾分支要读它判断手势是否仍在进行。
+    // 与下方 backProgress 共用同一次 remember，保证跟手动画连续。
     val back = rememberNavigationBack()
 
-    /** 出场结束：同帧摘掉这一层、销掉它的 saveable 状态、把 p 拉回 1。 */
     fun destroyExiting(exiting: ExitingLayer) {
         outgoing = null
-        // 只清 outgoing 而 p 停在 0，新栈顶会被摆到屏外
+        // 进度停在 0 会把新栈顶摆到屏外，须同帧拉回。
         progress.snapTo(1f)
-        // 先 removeState 再摘 outgoing：provider 要到 onDispose 才把 rememberSaveable 写回
-        // holder，顺序反了状态会残留。
+        // 先销 key 再清 outgoing：provider 在 onDispose 写回状态，顺序反了会残留。
         stateHolder.removeState(exiting.key)
     }
 
-    /** 出场收尾：按当前进度续播到 0，完整播完才 [destroyExiting]。 */
+    /** 从当前进度续播退场；播完才真正移除这一层。 */
     suspend fun settleExit() {
         val exiting = outgoing ?: return
         val (dur, easing) = settleOnGlobalCurve(
@@ -89,25 +89,23 @@ fun AppNavHost(
         )
         val finished = coroutineScope {
             val exit = async { progress.animateTo(0f, tween(dur, easing = easing)) }
-            // 首层 pop：被揭开的是主界面，视差由宿主施加
+            // 首层 pop 揭开的是主界面，视差由宿主施加。
             if (router.depth == 0) launch { mainTransition.animateTo(0f, tween(dur, easing = easing)) }
             exit.await()
         }
-        // 本次收尾不随导航取消：播到一半又 push 了新页时它还在跑，此时再动手会掐掉新页入场。
+        // 收尾途中可能又 push 了新页，此时不能动新页的入场。
         if (outgoing !== exiting) return
         if (finished) {
             destroyExiting(exiting)
         } else if (progress.value <= 0f && !back.isTransitioningBack()) {
-            // 被打断时 p 已归手势驱动，不能直接收尾；若手势早已结束且页面彻底滑出屏幕，
-            // 说明这次收尾被整个吞掉，不补掉这一层会永远挂在渲染列表上。
+            // 手势已结束且页面完全滑出时补做移除，避免该层长期留在渲染列表。
             destroyExiting(exiting)
         }
     }
 
-    // ── 导航同步（必须在组合期对齐：LaunchedEffect 晚一帧，那一帧会闪）──────────────
+    // 导航同步须在组合期完成：LaunchedEffect 晚一帧会闪。
     var lastRoute by remember { mutableStateOf(router.current) }
-    // 上次同步时的整栈快照：一帧内退多层时，被跳过的层不会进任何渲染列表，
-    // 只能靠它算出这些层各自该销的 key。
+    // 上次同步的整栈快照：一帧内退多层时用于算出被跳过层的 key。
     var renderedRoutes by remember { mutableStateOf(router.routes.toList()) }
     if (lastRoute !== router.current) {
         lastRoute = router.current
@@ -116,20 +114,16 @@ fun AppNavHost(
         when (router.lastDirection) {
             NavDirection.Push -> {
                 val interrupted = outgoing
-                // 必须同帧摘掉 outgoing：出场没播完又点进别的页时，那层会继续盖在新页上。
+                // 出场未播完又 push：旧层须同帧摘除，否则会盖住新页。
                 outgoing = null
                 interrupted?.let { stateHolder.removeState(it.key) }
-                // 同一 route 被打断时从当前进度续播，换了 route 才归零推入。
+                // 同一 route 被打断时从当前进度续播，换 route 才归零推入。
                 if (interrupted?.route?.id != router.current?.id) progress.snapTo(0f)
             }
-            // pop 起点就是 1，不用动 p，只要留住被弹出的那层
             NavDirection.Pop -> {
-                // 出栈只表示移出栈、不销毁：栈顶那层还要播完退场，状态由 settleExit 销。
-                // 上一次还没播完就又弹一层时，旧的那层直接掉出渲染列表，得在这里销。
+                // 出栈仅移出列表，栈顶那层仍要播完退场，状态由 settleExit 清理。
                 outgoing?.let { stateHolder.removeState(it.key) }
-                // 一帧内退多层时，被跳过的层永远不会进 outgoing，也不在这里销，
-                // 就会一直留在 holder 里 —— 下次进同一页会恢复成旧状态。
-                // key 按出栈前的栈算，与它们在栈内时逐字相同。
+                // 一帧退多层时，中间层不会进 outgoing，只能在这里销 key。
                 val removedKeys = if (before.size > router.routes.size) {
                     layerKeys(before, null).first.drop(router.routes.size)
                 } else {
@@ -146,16 +140,13 @@ fun AppNavHost(
         }
     }
 
-    // ── 预测性返回 ─────────────────────────────────────────────────────────────
-    // handler 与 backProgress 必须取自同一个 rememberNavigationBack：拆成两处各自
-    // remember 会编译通过但跟手动画永远不动（miuix fork 踩过）。
+    // ── 预测性返回 ──
     back.handler(
         enabled = router.hasOverlay,
         onBackCompleted = { router.popBack() },
         onBackCancelled = {
             if (outgoing != null) {
-                // 手势打断的是一次没收完的出场：回弹 = 把那次出场播完，
-                // 否则已出栈的那层会被重新拉回全屏盖住新栈顶。
+                // 打断的是未播完的出场：回弹即将其播完。
                 scope.launch { settleExit() }
             } else {
                 val (dur, easing) = enterSettle(progress.value, MIN_GESTURE_RESTORE_MS)
@@ -164,17 +155,14 @@ fun AppNavHost(
         },
     )
 
-    // backProgress 手势期间为 0..1、非手势期间为 null（skiko 恒为 null）。
+    // 手势期间 backProgress 为 0..1，非手势为 null（skiko 恒为 null）。
     LaunchedEffect(Unit) {
-        // 必须按手势起点成比例回落，不能写成 `p = 1 - 手势进度`：入场没播完就滑返回
-        // （p 还在 0.4）时，第一帧手势进度≈0 会把 p 拉到 1，页面先跳到全屏再跟手。
         var gestureBase = 1f
         var mainGestureBase = 1f
         var sawGesture = false
         snapshotFlow { back.backProgress() }.collect { gestureProgress ->
             if (gestureProgress == null) {
-                // 手势打断的若是出场收尾、而页面当时已彻底滑出屏幕，那次收尾没人接手，
-                // 这里补一次，否则那一层永远挂在渲染列表上。
+                // 补收尾：手势结束后仍有层滑出屏外。
                 if (sawGesture && outgoing != null && progress.value <= 0f) {
                     scope.launch { settleExit() }
                 }
@@ -188,17 +176,18 @@ fun AppNavHost(
                 mainGestureBase = mainTransition.value.coerceIn(0f, 1f)
             }
             val remain = (1f - gestureProgress).coerceIn(0f, 1f)
-            // snapTo 会挤掉仍在跑的转场，否则被打断的动画下一帧就把手势写入的值盖回去。
+            // snapTo 覆盖仍在执行的转场，避免下一帧把手势值盖回。
             progress.snapTo(gestureBase * remain)
             if (router.depth == 1) mainTransition.snapTo(mainGestureBase * remain)
         }
     }
 
-    // ── 转场驱动：路由一变就起一段动画，被打断则从当前进度续播 ──────────────────────
+    // 路由变化即起一段动画；被打断则从当前进度续播。
     LaunchedEffect(router.current) {
         if (router.lastDirection == NavDirection.Pop) {
             settleExit()
         } else {
+            withFrameNanos { }
             val (dur, easing) = enterSettle(progress.value, minDuration = 0)
             playEnter(progress, mainTransition, router.depth, dur, easing)
         }
@@ -215,7 +204,9 @@ fun AppNavHost(
     )
 }
 
-/** 入场收尾：按当前进度续播到 1；跨过首层时同步推主界面（常驻底座的视差只能由宿主施加）。 */
+// ── 转场动画 ────────────────────────────────────────────────────────────────
+
+/** 按当前进度续播入场；首层同时把主界面推到底。 */
 private suspend fun playEnter(
     progress: NavTransitionState,
     mainTransition: NavTransitionState,
@@ -224,10 +215,9 @@ private suspend fun playEnter(
     easing: Easing,
 ) = coroutineScope {
     launch { progress.animateTo(1f, tween(dur, easing = easing)) }
-    if (depth == 1) launch { mainTransition.animateTo(1f, tween(dur, easing = easing)) }
+    if (depth >= 1) launch { mainTransition.animateTo(1f, tween(dur, easing = easing)) }
 }
 
-/** 入场段：从 [from] 续播到 1 需要的剩余时长与局部 easing。 */
 private fun enterSettle(from: Float, minDuration: Int): Pair<Int, Easing> =
     settleOnGlobalCurve(
         fromProgress = from,
@@ -238,12 +228,12 @@ private fun enterSettle(from: Float, minDuration: Int): Pair<Int, Easing> =
         minDuration = minDuration,
     )
 
+// ── 层栈渲染 ────────────────────────────────────────────────────────────────
+
 /**
- * 整栈渲染 + 三档绘制：栈顶常画、直接下层在 `p<1` 时画、更深层只留组合不画。
+ * 整栈按顺序渲染：栈顶常画、直接下层仅在转场中画、更深层只保留组合不画。
  *
- * 所有层走同一个循环，组合槽位只由下标决定。若把栈顶单独放在循环外，push 时它会换槽位
- * = 新挂一份，新槽位的 `SaveableStateRegistry` 还是空的，`rememberSaveable` 全部重建。
- * 栈只在尾部增删，下标天然稳定。
+ * 层槽位只由下标决定：栈仅在尾部增删，下标稳定，`rememberSaveable` 不会重建。
  */
 @Composable
 private fun NavLayerStack(
@@ -256,23 +246,22 @@ private fun NavLayerStack(
     content: @Composable (layerKey: String, AppRoute) -> Unit,
 ) {
     val (stackKeys, exitKey) = layerKeys(routes, exiting)
-
-    // 栈内各层，加上（pop 期间）正在播退场的那层；后者排在最后 = 画在最上面
     val layers: List<AppRoute> = if (exiting != null) routes + exiting.route else routes
     val renderKeys: List<String> = if (exitKey != null) stackKeys + exitKey else stackKeys
-    // 出场动画跑着时也拦截原生输入，直到这一层彻底画完
+
+    // 出场动画期间同样拦截原生输入，直到该层绘制完成。
     SideEffect { onOverlayActivityChanged?.invoke(layers.isNotEmpty()) }
 
-    // 转场中间态把栈顶裁成圆角，像一张卡片从右侧推入；下层是被揭开的，不该有轮廓。
+    // 转场中把栈顶裁成圆角卡片；下层为被揭开的内容，不加轮廓。
     val cornerRadiusPx = rememberScreenCornerRadiiPx()
     val density = LocalDensity.current
     val clipShape = remember(cornerRadiusPx, density) {
         if (cornerRadiusPx.maxRadius > 0f) cornerRadiusPx.toShape(density) else null
     }
     val inFlight: () -> Boolean = { progress.value > 0f && progress.value < 1f }
-    // 黑幕只压暗被盖住的内容，栈顶自身不压暗；p 到位就不画，省一次全屏 alpha 混合。
+    // 黑幕只压暗被覆盖的内容；进度精确到 1 才撤销，避免 0.999 提前归零。
     val scrimAlpha: () -> Float = {
-        if (progress.value < 0.999f) NAV_BG_DIM * progress.value else 0f
+        if (progress.value < 1f) NAV_BG_DIM * progress.value else 0f
     }
 
     Box(modifier) {
@@ -283,10 +272,9 @@ private fun NavLayerStack(
             val fraction: () -> Float = when {
                 isTop -> ({ 1f - progress.value })
                 isDirectUnder -> ({ -NAV_PARALLAX * progress.value })
-                else -> ({ -NAV_PARALLAX }) // 更深层固定停靠，不受 p 影响
+                else -> ({ -NAV_PARALLAX })
             }
-            // 直接下层不能用「0<p<1」判：push 起始帧 p 恰好为 0、栈顶还在屏外，
-            // 那一帧下层必须画，否则会闪出主界面。
+            // 直接下层不能按「0<p<1」判断：push 起始帧 p=0，栈顶仍在屏外，下层必须绘制。
             val paused: () -> Boolean = when {
                 isTop -> ({ false })
                 isDirectUnder -> ({ progress.value >= 1f })
@@ -298,6 +286,7 @@ private fun NavLayerStack(
                 clipShape = if (isTop) clipShape else null,
                 scrimAlpha = if (isTop) scrimAlpha else null,
                 inFlight = inFlight,
+                blocked = !isTop,
             ) {
                 stateHolder.SaveableStateProvider(renderKeys[index]) {
                     content(renderKeys[index], layers[index])
@@ -308,23 +297,81 @@ private fun NavLayerStack(
 }
 
 /**
- * 正在播退场的那一层：路由 + 它在栈里时使用的 [SaveableStateHolder] key。
+ * 单层页面：按自身宽度比例横向摆位。
  *
- * key 必须随路由一起存：销毁可能发生在栈又变过之后（退场途中又 push / 又 pop），
- * 那时按栈重算会算到别的层上，`removeState` 销错层。
+ * 不用 `offset`（位移进入 constraints，每帧重测）或 `graphicsLayer`（离屏 layer 干扰
+ * `layerBackdrop` 采样）。黑幕在 layout 外层，圆角在内层。
  */
+@Composable
+private fun PageLayer(
+    fraction: () -> Float,
+    paused: () -> Boolean,
+    clipShape: Shape? = null,
+    /** 非 null 时在本层内容下方绘制全屏黑幕，仅栈顶传入。 */
+    scrimAlpha: (() -> Float)? = null,
+    inFlight: () -> Boolean = { false },
+    /** 非栈顶层：吞掉所有触摸，避免点穿到被盖住的页面。 */
+    blocked: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val pausedLatest = rememberUpdatedState(paused)
+    val visible = remember { derivedStateOf { !pausedLatest.value() } }
+    val inFlightLatest = rememberUpdatedState(inFlight)
+    val frozen = remember { derivedStateOf { inFlightLatest.value() } }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            // 被覆盖的层仅跳过绘制，事件仍会到达：须在 Initial 阶段先于子节点消费。
+            .then(
+                if (blocked) {
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                    .changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .skipDrawWhen(paused)
+            .then(
+                if (scrimAlpha == null) {
+                    Modifier
+                } else {
+                    Modifier.drawBehind {
+                        val alpha = scrimAlpha()
+                        if (alpha > 0.001f) drawRect(Color.Black.copy(alpha = alpha))
+                    }
+                },
+            )
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
+                    placeable.place((fraction() * placeable.width).roundToInt(), 0)
+                }
+            }
+            .clipDuringTransition(clipShape, inFlight),
+    ) {
+        CompositionLocalProvider(
+            LocalPageVisible provides visible.value,
+            LocalContentFrozen provides frozen.value,
+        ) { content() }
+    }
+}
+
+// ── 层 key ──────────────────────────────────────────────────────────────────
+
+/** 正在播放退场的层；key 与路由一同保存，销毁时栈可能已变化。 */
 internal class ExitingLayer(val route: AppRoute, val key: String)
 
 /**
- * 给「这一帧要渲染的每一层」分配 [SaveableStateHolder] 的 key。
+ * 为每层分配 [SaveableStateHolder] key：首次用裸 id，重复出现依次加 `#2` / `#3`。
  *
- * 栈内重复路由首次用裸 id、其后 `#2`/`#3`：裸 id 才能让重开同一页恢复状态，
- * 而同帧出现两个相同 key 会抛 `IllegalArgumentException` 整屏崩（连点两次同一入口即可触发）。
- *
- * 边分配边占坑，不能预先把整个栈的 id 塞进 used —— 那样裸 id 一个都发不出去，
- * 与事后按栈复算的 key 对不上，`removeState` 会静默落空。
- * 也不能包进 remember：`routes` 是 [androidx.compose.runtime.snapshots.SnapshotStateList]，
- * 未重写 equals，`Composer.changed` 会判「没变」而让 key 与实际栈脱节。
+ * 须边分配边占坑：预占会导致 key 与事后复算不一致，`removeState` 静默落空。
  */
 internal fun layerKeys(routes: List<AppRoute>, exiting: ExitingLayer?): Pair<List<String>, String?> {
     val used = HashSet<String>(routes.size + 1)
@@ -337,64 +384,17 @@ internal fun layerKeys(routes: List<AppRoute>, exiting: ExitingLayer?): Pair<Lis
     return stackKeys to exiting?.key
 }
 
-/** 出栈那一层在栈里时使用的 key（= 出栈前那一帧栈最后一个元素分配到的 key）。 */
+/** 出栈那层在栈内时用的 key（= 出栈前栈最后一个元素分配到的 key）。 */
 internal fun poppedLayerKey(stackBeforePop: List<AppRoute>): String =
     layerKeys(stackBeforePop, null).first.last()
 
-/**
- * 按「占自身宽度的比例」横向摆位的一层。
- *
- * 用 [Modifier.layout] 自行 place：`offset` 会把位移写进 constraints，子节点每帧真正
- * re-measure（整页列表、pager、玻璃采样全跟着重测，必掉帧）；`graphicsLayer` 虽不重测，
- * 但会套一层离屏 layer，可能干扰页内 `layerBackdrop` 采样。
- *
- * 黑幕与圆角分居 `layout` 两侧：黑幕在外层，内层坐标系跟着页面平移，放里面会跟着滑走；
- * 圆角在内层，才长在页面自己的角上，放外层则锚在屏幕四角，等于没生效。
- */
-@Composable
-private fun PageLayer(
-    fraction: () -> Float,
-    paused: () -> Boolean,
-    clipShape: Shape? = null,
-    /** 非 null 时在本层内容之下画一层全屏黑幕，只给栈顶传。 */
-    scrimAlpha: (() -> Float)? = null,
-    inFlight: () -> Boolean = { false },
-    content: @Composable () -> Unit,
-) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            // 暂停绘制：层仍在组合里，状态与协程都活着，只是不进渲染。放最外层，
-            // 暂停时连内层裁切都跳过。
-            .skipDrawWhen(paused)
-            .then(
-                if (scrimAlpha == null) {
-                    Modifier
-                } else {
-                    Modifier.drawBehind {
-                        val a = scrimAlpha()
-                        if (a > 0.001f) drawRect(Color.Black.copy(alpha = a))
-                    }
-                },
-            )
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                layout(placeable.width, placeable.height) {
-                    placeable.place((fraction() * placeable.width).roundToInt(), 0)
-                }
-            }
-            .clipDuringTransition(clipShape, inFlight),
-    ) { content() }
-}
+// ── 缓动 ────────────────────────────────────────────────────────────────────
 
 /**
- * 在开/关曲线上截取 [fromProgress] 到 [toProgress] 的剩余段，供打断续播与手势吸附使用：
- * 半路接手时速度连续，而不是按一条新曲线从头重播。
+ * 在整段开/关曲线上截取 [fromProgress] 到 [toProgress] 的剩余段，
+ * 供打断续播与手势吸附使用，保证中途接手时速度连续。
  *
- * - [invertGlobal] = false：全局进度 = `fullEasing(u)`（入场 0→1）
- * - [invertGlobal] = true：全局进度 = `1 - fullEasing(u)`（出场 1→0）
- *
- * @return 剩余时长与该尾段映射到 0..1 的局部 easing
+ * [invertGlobal] 为 true 时全局进度为 `1 - easing(u)`（退场）。
  */
 internal fun settleOnGlobalCurve(
     fromProgress: Float,
@@ -411,7 +411,6 @@ internal fun settleOnGlobalCurve(
         return minDuration.coerceAtMost(totalDuration) to fullEasing
     }
 
-    // 全局进度等于 from 时，fullEasing 的参数 u0
     val eAtFrom = if (invertGlobal) 1f - from else from
     val u0 = inverseEasingTime(fullEasing, eAtFrom)
     val durationMs = ((1f - u0) * totalDuration).toInt().coerceIn(minDuration, totalDuration)
@@ -425,7 +424,7 @@ internal fun settleOnGlobalCurve(
     return durationMs to local
 }
 
-/** 二分求 `easing(u) = progress` 的 `u ∈ [0,1]`。 */
+/** 二分求 `easing(u) = progress` 的 u。 */
 private fun inverseEasingTime(easing: Easing, progress: Float): Float {
     val p = progress.coerceIn(0f, 1f)
     if (p <= 0f) return 0f
@@ -439,16 +438,18 @@ private fun inverseEasingTime(easing: Easing, progress: Float): Float {
     return (lo + hi) * 0.5f
 }
 
+// ── 常量 ────────────────────────────────────────────────────────────────────
+
 internal const val NAV_ENTER_DURATION = 600
 internal const val NAV_EXIT_DURATION = 320
 internal const val NAV_BG_DIM = 0.42f
 
-/** 入场：更晚进入减速，尾段拖得更长更慢。 */
+/** 入场：更晚进入减速，尾段更长。 */
 internal val NAV_ENTER_EASING = OobeQuartOutSoftStartEasing
 
 /** 出场：起步更缓，后段正常滑出。 */
 internal val NAV_EXIT_EASING = SecondaryPageExitEasing
 
-/** 手势吸附的最短时长：剩余距离太小时也播一小段，否则看着像卡住没反应。 */
+/** 手势吸附的最短时长：距离极小时也播放一小段，避免看起来无响应。 */
 private const val MIN_GESTURE_SETTLE_MS = 100
 private const val MIN_GESTURE_RESTORE_MS = 200

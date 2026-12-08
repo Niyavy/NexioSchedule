@@ -34,7 +34,7 @@ internal fun shouldAdvanceForReorganizedWeekend(
 }
 
 /**
- * ⚠ 原是 `AndroidViewModel(application)`，仅为拿 `Context` 调 `CourseReminderHelper.resolveDaySchedule(context, …)`，而那个 `context` 参数函数体根本没用（见 `DayScheduleResolver`）。提醒算法抠进 `:core` 后不再需要 `Application` → 退回普通 [ViewModel]，本文件得以进 `:ui-shared`。
+ * 提醒算法已下沉到 `:core`，不再需要 `Application`，故退回无参的普通 [ViewModel] 以进入 `:ui-shared`。
  */
 class SettingsViewModel : ViewModel() {
 
@@ -42,6 +42,11 @@ class SettingsViewModel : ViewModel() {
 
     private val _smartWeekend = MutableStateFlow(repository.getSmartWeekend())
     val smartWeekend: StateFlow<Boolean> = _smartWeekend.asStateFlow()
+
+    // 设置项内容版本：每次全量重读后自增。页面采样层按它判断要不要重录，
+    // 否则静止时也会逐帧录整页；设置项种类太多，逐个做指纹不现实。
+    private val _dataVersion = MutableStateFlow(0)
+    val dataVersion: StateFlow<Int> = _dataVersion.asStateFlow()
 
     fun getWeekendDaysForWeek(week: Int): Set<Int> {
         return if (_smartWeekend.value) {
@@ -194,6 +199,10 @@ class SettingsViewModel : ViewModel() {
     private val _defaultHomepage = MutableStateFlow(repository.getDefaultHomepage())
     val defaultHomepage: StateFlow<String> = _defaultHomepage.asStateFlow()
 
+    /** 主界面风格：`默认` / `沉浸`。 */
+    private val _mainUiStyle = MutableStateFlow(repository.getMainUiStyle())
+    val mainUiStyle: StateFlow<String> = _mainUiStyle.asStateFlow()
+
     private val settingsChangedListener: (String, String) -> Unit = { action, _ ->
         if (action == "settings") {
             viewModelScope.launch {
@@ -295,6 +304,11 @@ class SettingsViewModel : ViewModel() {
 
         val newDefaultHomepage = repository.getDefaultHomepage()
         if (_defaultHomepage.value != newDefaultHomepage) _defaultHomepage.value = newDefaultHomepage
+
+        val newMainUiStyle = repository.getMainUiStyle()
+        if (_mainUiStyle.value != newMainUiStyle) _mainUiStyle.value = newMainUiStyle
+
+        _dataVersion.value++
     }
 
     fun setSmartWeekend(smart: Boolean) {
@@ -310,6 +324,11 @@ class SettingsViewModel : ViewModel() {
     fun setDefaultHomepage(homepage: String) {
         _defaultHomepage.value = homepage
         repository.setDefaultHomepage(homepage)
+    }
+
+    fun setMainUiStyle(style: String) {
+        _mainUiStyle.value = style
+        repository.setMainUiStyle(style)
     }
 
     fun setMorningSections(count: Int) {

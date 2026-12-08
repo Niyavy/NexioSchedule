@@ -47,7 +47,7 @@ import com.haooz.chedule.data.util.formatIcsTimestamp
 import com.haooz.chedule.data.util.plusDays
 import com.haooz.chedule.i18n.BackupStr
 import com.haooz.chedule.i18n.CommonStr
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.nexioui.cardexpand.CardExpand
 import com.haooz.chedule.ui.components.NoopWatchSyncController
 import com.haooz.chedule.ui.components.ScheduleImportConfirmDialog
@@ -90,8 +90,8 @@ import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 /** 课表导入 / 导出两种页面模式。 */
 enum class ScheduleDataManageMode {
@@ -114,8 +114,6 @@ fun BackupAndMigrationScreen(
     topExtra: Dp = 0.dp,
     /** 课表文件的选文件 / 另存为能力（Android 注入 `AndroidScheduleFileController`；桌面/iOS 用 [NoopScheduleFileController]）。 */
     scheduleFileController: ScheduleFileController = NoopScheduleFileController,
-    /** 节假日/调休数据变更后的平台副作用（重排提醒），Android 宿主注入。 */
-    onHolidayDataChanged: () -> Unit = {},
     /** 分享口令取回（Android 专有，宿主注入）；不注入时按「取回失败」处理。 */
     onFetchShareCode: suspend (code: String) -> Result<ShareCodeFetchResult> =
         { Result.failure(IllegalStateException(BackupStr.platformNotSupportedShareCodeImport())) },
@@ -226,7 +224,7 @@ fun BackupAndMigrationScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(listState, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
@@ -413,7 +411,7 @@ fun BackupAndMigrationScreen(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             CardExpand(visible = scheduleNames.isNotEmpty()) {
-                                OverlayDropdownMenu(
+                                OptionDropdownMenu(
                                     title = BackupStr.selectSchedule(),
                                     entries = listOf(
                                         DropdownEntry(
@@ -607,6 +605,7 @@ fun BackupAndMigrationScreen(
         scheduleName = selectedExportSchedule,
         controller = watchSyncController,
         onDismiss = { showWatchSyncSheet = false },
+        liquidGlassBackdrop = liquidGlassBackdrop,
     )
 
     // 始终挂载、靠 show 驱动：避免 if 卸载导致关闭无退出动画
@@ -960,8 +959,7 @@ sealed interface CalendarSyncResult {
  * 把某张课表展开成逐节课的事件列表；课表为空时弹 toast 并返回 null。
  *
  * [buildExportIcs] 和宿主的「同步到日历」都走这里，时间口径只有一份。
- * ⚠ 节次时间可能越界（如 `24:00`）：`LocalTime` 入参越界会抛异常，故夹取到 23:59，
- * 不沿用旧 `Calendar.set` 的静默进位。
+ * 节次时间可能越界（如 24:00），`LocalTime` 入参越界会抛异常，故夹取到 23:59。
  */
 fun buildScheduleCalendarEvents(scheduleName: String): List<ScheduleCalendarEvent>? {
     val repository = CourseRepository()
@@ -1045,25 +1043,25 @@ private fun buildExportIcs(scheduleName: String): String? {
         appendLine("CALSCALE:GREGORIAN")
         appendLine("METHOD:PUBLISH")
 
-        for (e in events) {
+        for ((uid, title, location, description, start, end, classroom, teacher, customStartTime, customEndTime) in events) {
             appendLine("BEGIN:VEVENT")
-            appendLine("UID:${e.uid}")
-            appendLine("DTSTART:${e.start.formatIcsTimestamp()}")
-            appendLine("DTEND:${e.end.formatIcsTimestamp()}")
+            appendLine("UID:$uid")
+            appendLine("DTSTART:${start.formatIcsTimestamp()}")
+            appendLine("DTEND:${end.formatIcsTimestamp()}")
             appendLine("RRULE:FREQ=WEEKLY;COUNT=1")
-            appendLine("SUMMARY:${e.title}")
-            if (e.location.isNotBlank()) appendLine("LOCATION:${e.location}")
+            appendLine("SUMMARY:$title")
+            if (location.isNotBlank()) appendLine("LOCATION:$location")
             // 扩展属性：LOCATION 一个字段表达不了「教室本身含空格」，这里带上原值，
             // 导入侧优先用它们。别的日历 App 会忽略 X- 前缀属性。
-            if (e.classroom.isNotBlank()) appendLine("X-NEXIO-CLASSROOM:${e.classroom}")
-            if (e.teacher.isNotBlank()) appendLine("X-NEXIO-TEACHER:${e.teacher}")
+            if (classroom.isNotBlank()) appendLine("X-NEXIO-CLASSROOM:$classroom")
+            if (teacher.isNotBlank()) appendLine("X-NEXIO-TEACHER:$teacher")
             // 自定义时间的课：节次信息在 ICS 里不存在，不单独带出去的话再导入会退化成
             // 「按钟点映射节次」，跨午夜课（DTEND 在次日）更是直接对不上。
-            if (!e.customStartTime.isNullOrBlank() && !e.customEndTime.isNullOrBlank()) {
-                appendLine("X-NEXIO-CUSTOM-START:${e.customStartTime}")
-                appendLine("X-NEXIO-CUSTOM-END:${e.customEndTime}")
+            if (!customStartTime.isNullOrBlank() && !customEndTime.isNullOrBlank()) {
+                appendLine("X-NEXIO-CUSTOM-START:$customStartTime")
+                appendLine("X-NEXIO-CUSTOM-END:$customEndTime")
             }
-            appendLine("DESCRIPTION:${e.description}")
+            appendLine("DESCRIPTION:$description")
             appendLine("END:VEVENT")
         }
 

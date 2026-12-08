@@ -1,6 +1,8 @@
 /** 课程时间设置页面 - 一级：管理本课表的节次骨架与作息方案 */
 package com.haooz.chedule.ui.activities
 
+import kotlinx.datetime.number
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,10 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +53,7 @@ import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.ImportStr
 import com.haooz.chedule.i18n.TimeCfgStr
 import com.haooz.chedule.i18n.orDefaultName
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text as Text
 import com.haooz.chedule.ui.utils.TransitionLayerSnapshot
@@ -73,7 +77,7 @@ import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 
 data class TimeConfigCardBounds(
@@ -101,6 +105,8 @@ fun CourseTimeSettingsScreen(
      * 把它置 false 才放开；传 null = 本入口没有二级页（桌面预览），不启用隐藏
      */
     morphActive: Boolean? = null,
+    /** 由外壳持有，滚动中给采样层补录用 */
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val hapticFeedback = androidx.compose.ui.platform.LocalHapticFeedback.current
     val repository = remember { CourseRepository() }
@@ -144,8 +150,8 @@ fun CourseTimeSettingsScreen(
     // ---- 作息相关弹窗状态 ----
     var showAddRoutine by remember { mutableStateOf(false) }
     var newRoutineName by remember { mutableStateOf("") }
-    var newRoutineMonth by remember { mutableIntStateOf(todayLocalDate().monthNumber) }
-    var newRoutineDay by remember { mutableIntStateOf(todayLocalDate().dayOfMonth) }
+    var newRoutineMonth by remember { mutableIntStateOf(todayLocalDate().month.number) }
+    var newRoutineDay by remember { mutableIntStateOf(todayLocalDate().day) }
     var showCopyDialog by remember { mutableStateOf(false) }
     var copyCandidate by remember { mutableStateOf<String?>(null) }
 
@@ -163,11 +169,10 @@ fun CourseTimeSettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
             ) {
-                val listState = rememberLazyListState()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
-                        .overScrollVertical()
+                        .scrollEdge(listState, scrollBehavior)
                         .scrollEndHaptic(
                             hapticFeedbackType = HapticFeedbackType.TextHandleMove
                         )
@@ -201,6 +206,9 @@ fun CourseTimeSettingsScreen(
                                     val cardCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
                                     val isActive = config.effectiveRoutineId() == routine.id
                                     val isMorphing = morphActive == true && hiddenRoutineId == routine.id
+                                    // 行内容变了才重录：逐帧离屏录制在滚动/形变期间会把每行多画一遍
+                                    val recordDirty = remember { booleanArrayOf(true) }
+                                    SideEffect { recordDirty[0] = true }
                                     ArrowPreference(
                                         title = routine.name.orDefaultName(TimeCfgStr.defaultRoutineName, TimeCfgStr.seededRoutineName, ImportStr.defaultRoutineName),
                                         // 只有一套作息时没有切换对象，显示「始终生效」而不是日期
@@ -261,11 +269,17 @@ fun CourseTimeSettingsScreen(
                                             .drawWithContent {
                                                 // 源行整笔不画（不只是 alpha=0）：连带 drawRect 底色都不留
                                                 if (isMorphing) return@drawWithContent
-                                                routineLayer.record {
-                                                    drawRect(routineBackground)
-                                                    this@drawWithContent.drawContent()
+                                                if (recordDirty[0]) {
+                                                    routineLayer.record {
+                                                        drawRect(routineBackground)
+                                                        this@drawWithContent.drawContent()
+                                                    }
+                                                    recordDirty[0] = false
+                                                    drawLayer(routineLayer)
+                                                } else {
+                                                    // 没变就直画：省掉一次整行离屏录制，像素等价
+                                                    drawContent()
                                                 }
-                                                drawLayer(routineLayer)
                                             }
                                             .onGloballyPositioned { cardCoords[0] = it }
                                     )
@@ -290,8 +304,8 @@ fun CourseTimeSettingsScreen(
                                         )
                                         // 名称留空由用户填，输入框 label「作息名称」做占位
                                         newRoutineName = ""
-                                        newRoutineMonth = todayLocalDate().monthNumber
-                                        newRoutineDay = todayLocalDate().dayOfMonth
+                                        newRoutineMonth = todayLocalDate().month.number
+                                        newRoutineDay = todayLocalDate().day
                                         showAddRoutine = true
                                     },
                                     holdDownState = showAddRoutine
@@ -471,7 +485,7 @@ fun CourseTimeSettingsScreen(
                     colors = CardDefaults.defaultColors(color = if (isAppDarkTheme()) Color.White.copy(0.1f) else Color.Black.copy(0.06f)),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        OverlayDropdownMenu(
+                        OptionDropdownMenu(
                             title = TimeCfgStr.selectSchedule(),
                             entry = copyEntry,
                             collapseOnSelection = true,

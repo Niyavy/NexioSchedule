@@ -50,7 +50,7 @@ import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.ImportStr
 import com.haooz.chedule.ui.ai.AiEduPreviewHolder
 import com.haooz.chedule.ui.ai.EduAgentDraft
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.nexioui.cardexpand.CardExpand
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text as Text
@@ -87,8 +87,8 @@ import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 @Composable
 fun AiEduPreviewScreen(
@@ -171,15 +171,16 @@ fun AiEduPreviewScreen(
     val tabletHorizontalPadding = if (isTablet) 20.dp else 16.dp
 
     Scaffold(topBar = {}) { paddingValues ->
+        val contentScroll = rememberScrollState()
         Column(
             modifier = Modifier.fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(contentScroll, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
                     scrollBehavior?.let { Modifier.nestedScroll(it.nestedScrollConnection) } ?: Modifier
                 )
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(contentScroll)
                 .padding(
                     start = tabletHorizontalPadding,
                     end = tabletHorizontalPadding,
@@ -272,7 +273,6 @@ fun AiEduPreviewScreen(
             totalSections = maxSection,
             defaultStartSection = snapshot.startSection,
             defaultEndSection = snapshot.endSection,
-            getOccupiedWeeks = { _, _, _, _, _, _ -> emptySet() },
             onDismiss = { showEditDialog = false },
             onConfirm = { updated ->
                 if (editingCourseIndex in courses.indices) {
@@ -317,7 +317,7 @@ fun AiEduPreviewScreen(
                 ),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    OverlayDropdownMenu(
+                    OptionDropdownMenu(
                         title = ImportStr.aiEduTargetSchedule(),
                         entry = DropdownEntry(
                             items = scheduleNames.map { name ->

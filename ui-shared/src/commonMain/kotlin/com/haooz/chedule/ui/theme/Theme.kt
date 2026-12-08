@@ -1,7 +1,7 @@
 /** 应用主题 - 定义 Material3 主题配色方案与 NexioUI 主题作用域 */
 package com.haooz.chedule.ui.theme
 
-import com.haooz.softglass.GlassEnvironment
+import com.haooz.softglass.SoftGlassTheme
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,19 +20,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
-import com.haooz.chedule.data.platform.currentDeviceInfo
+import com.haooz.chedule.data.platform.currentSdkLevel
 import com.haooz.chedule.data.storage.AppStorage
-import com.haooz.chedule.data.storage.KEY_CHANGED_ANYWHERE
 import com.haooz.chedule.ui.utils.APP_THEME_PREFS_FILE
 import com.haooz.chedule.ui.utils.AppMaterialSettings
 import com.haooz.chedule.ui.utils.KEY_THEME_MODE
 import com.haooz.chedule.ui.utils.PredictiveBackSettings
 import com.haooz.chedule.ui.utils.THEME_MODE_SYSTEM
-import com.haooz.nexioui.material.NexioMaterial
-import com.haooz.nexioui.material.NexioMaterialLevel
 import com.haooz.nexioui.material.LocalMaterialNoneEnabled as NexioLocalMaterialNoneEnabled
 import com.haooz.nexioui.material.LocalUseFakeProgressiveBlur as NexioLocalUseFakeProgressiveBlur
 import com.haooz.nexioui.indication.NexioIndication
@@ -49,7 +44,7 @@ const val KEY_HAPTIC_FEEDBACK = "haptic_feedback_enabled"
 const val KEY_MONET_COLOR = "monet_color_enabled"
 
 /** 系统壁纸取色目前仅由 Android 12 及以上提供，其他宿主保留原有主题。 */
-internal fun isMonetColorAvailable(): Boolean = currentDeviceInfo().sdkLevel >= 31
+internal fun isMonetColorAvailable(): Boolean = currentSdkLevel() >= 31
 
 @Composable
 internal expect fun platformMonetMaterialColors(dark: Boolean): ColorScheme
@@ -132,14 +127,11 @@ fun CourseScheduleTheme(
     }
 
     DisposableEffect(prefs) {
-        // ⚠ iOS 回调不带 key（传 `KEY_CHANGED_ANYWHERE` 哨兵），Android 才给准确 key。
-        // 不能用 `key == KEY_THEME_MODE` 精确过滤：那样 iOS 收到通知也会被丢掉、主题不刷新。
-        // key 未知时无条件复查，已知时才精确过滤。
         val token = prefs.registerListener { key ->
-            if (key == KEY_CHANGED_ANYWHERE || key == KEY_THEME_MODE) {
+            if (key == KEY_THEME_MODE) {
                 themeMode.value = prefs.getString(KEY_THEME_MODE, THEME_MODE_SYSTEM)
             }
-            if (key == KEY_CHANGED_ANYWHERE || key == KEY_MONET_COLOR) {
+            if (key == KEY_MONET_COLOR) {
                 monetEnabled = prefs.getBoolean(KEY_MONET_COLOR, false)
             }
         }
@@ -149,9 +141,8 @@ fun CourseScheduleTheme(
     }
 
     DisposableEffect(hapticPrefs) {
-        // 同上：iOS 传哨兵 → 无条件复查，不能按 key 精确过滤。
         val token = hapticPrefs.registerListener { key ->
-            if (key == KEY_CHANGED_ANYWHERE || key == KEY_HAPTIC_FEEDBACK) {
+            if (key == KEY_HAPTIC_FEEDBACK) {
                 hapticFeedbackEnabled = hapticPrefs.getBoolean(KEY_HAPTIC_FEEDBACK, true)
             }
         }
@@ -181,21 +172,13 @@ fun CourseScheduleTheme(
             }
         }
     }
-    val density = LocalDensity.current
-    // GlassEnvironment 是 draw 期的只读镜像：
-    // isDark 供按压高光 / 阴影这类少量观感读取，density 供液态 lens 的 dp→px 换算；
-    // 全应用唯一写入点，不再由上百个 isAppDarkTheme() 调用点用 SideEffect 竞争写。
+    // 材质档位唯一解析点：AppMaterialSettings 负责存盘 / 能力归一化，这里只把它下发给
+    // softglass（SoftGlassTheme 的模糊 / 折射 / 边光口径）与 nexioui（NexioMaterial 门面）。
+    // GlassEnvironment 的 isDark / density 也由 SoftGlassTheme 写入，本处不再重复写。
     val effectiveGlassDark = appDark ?: isSystemInDarkTheme()
-    SideEffect { GlassEnvironment.update(isDark = effectiveGlassDark, density = density.density) }
-    val appMaterialLevel = AppMaterialSettings.level
-    SideEffect {
-        NexioMaterial.level = when (appMaterialLevel) {
-            AppMaterialSettings.LIQUID -> NexioMaterialLevel.Liquid
-            AppMaterialSettings.BALANCED -> NexioMaterialLevel.Frosted
-            AppMaterialSettings.NONE -> NexioMaterialLevel.None
-            else -> NexioMaterialLevel.Soft
-        }
-    }
+    // 档位由 AppMaterialSettings 统一解析并同步给 nexioui（NexioMaterial），
+    // 这里只负责把同一份档位下发给 softglass 的 Local。
+    val appGlassLevel = AppMaterialSettings.glassLevel()
     val outerTextStyle: TextStyle = LocalTextStyle.current
     CompositionLocalProvider(
         LocalHapticFeedback provides gatedHaptic,
@@ -205,17 +188,19 @@ fun CourseScheduleTheme(
         NexioLocalUseFakeProgressiveBlur provides AppMaterialSettings.progressiveBlurUseFake(),
         LocalNexioPredictiveBackEnabled provides PredictiveBackSettings.enabled,
     ) {
-        AppNexioTheme(colors) {
-            MaterialTheme(colorScheme = materialColors) {
-                // MaterialTheme 会把 LocalIndication 换成 M3 水波纹；主题内再覆盖回
-                // NexioIndication，保证 Modifier.clickable 与 miuix 时期一样是整块淡色反馈。
-                val indicationColor = NexioTheme.colorScheme.onBackground
-                val indication = remember(indicationColor) { NexioIndication(color = indicationColor) }
-                CompositionLocalProvider(
-                    LocalIndication provides indication,
-                    LocalTextStyle provides outerTextStyle,
-                ) {
-                    content()
+        SoftGlassTheme(level = appGlassLevel, isDark = effectiveGlassDark) {
+            AppNexioTheme(colors) {
+                MaterialTheme(colorScheme = materialColors) {
+                    // MaterialTheme 会把 LocalIndication 换成 M3 水波纹；主题内再覆盖回
+                    // NexioIndication，保证 Modifier.clickable 与 miuix 时期一样是整块淡色反馈。
+                    val indicationColor = NexioTheme.colorScheme.onBackground
+                    val indication = remember(indicationColor) { NexioIndication(color = indicationColor) }
+                    CompositionLocalProvider(
+                        LocalIndication provides indication,
+                        LocalTextStyle provides outerTextStyle,
+                    ) {
+                        content()
+                    }
                 }
             }
         }

@@ -73,6 +73,8 @@ import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text
 import com.haooz.nexioui.background.BgEffectBackgroundWithPreset
 import com.haooz.chedule.ui.utils.AppMaterialSettings
+import com.haooz.chedule.ui.utils.LocalContentFrozen
+import com.haooz.chedule.ui.utils.LocalPageVisible
 import com.haooz.chedule.ui.utils.screenWidthDp
 import com.haooz.chedule.weather.LifeIndex
 import com.haooz.chedule.weather.RainNowcast
@@ -80,12 +82,14 @@ import com.haooz.chedule.weather.WeatherAlert
 import com.haooz.chedule.weather.WeatherDay
 import com.haooz.chedule.weather.WeatherSnapshot
 import com.haooz.chedule.weather.WeatherStore
+import com.haooz.chedule.weather.alertLevelLabel
 import com.haooz.chedule.weather.alertLevelWord
 import com.haooz.chedule.weather.floorDiv
 import com.haooz.chedule.weather.splitAlertSource
 import com.haooz.chedule.weather.localHourMinute
 import com.haooz.chedule.weather.weekdayIndex
 import com.haooz.chedule.weather.windPowerFromKmh
+import com.haooz.chedule.weather.weatherTextDisplay
 import com.haooz.softglass.backdrop.backdrops.LayerBackdrop
 import com.haooz.softglass.backdrop.backdrops.layerBackdrop
 import com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop
@@ -93,6 +97,7 @@ import com.haooz.softglass.shape.ContinuousCapsule
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import kotlin.math.sqrt
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -102,22 +107,13 @@ import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
 import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 /**
- * 天气详情页。
- *
- * ## 数据从哪来
- *
- * 不接路由参数（`AppRoute` 只有稳定 id，没有参数通道），也不各自抓一份 ——
- * 直接读 [WeatherStore]：今日卡先落地，本页只消费。所以从卡片点进来是**零等待**，
- * 进程被杀后恢复本页则走加载态、由「重试」重新拉。
- *
- * ## 为什么所有可空字段都按「有才显示」
- *
- * 三家源覆盖的字段不一样（小米没有能见度、Open-Meteo 没有生活指数、中国天气网只有当天）。
- * 把缺的项显示成「—」会让整页全是横杠，看起来像坏了；隐藏掉反而像「本来就不需要」。
+ * 天气详情页：不接路由参数、不各自抓取，直接读 [WeatherStore]；今日卡先落地，本页只消费，
+ * 从卡片进入零等待，进程恢复则走加载态由「重试」重拉。所有可空字段按「有才显示」，
+ * 因三家源覆盖不同，显示「—」会让整页像坏了。
  */
 @Composable
 fun WeatherScreen(
@@ -157,6 +153,16 @@ fun WeatherScreen(
         // 雨/雪/雷暴要把整页当贴图做折射：先录进 backdrop，再让 shader 叠回去
         val weatherBackdrop = rememberLayerBackdrop()
         val needsShaderPass = flowSpec.kind.needsShaderPass
+        // 弹窗玻璃要采到页面本身；采样层只在弹窗显示（含退场）或 shader pass 需要时挂载，
+        // 晴天常态不挂，避免多一层全屏逐帧 blit。
+        val sheetWanted = sheetTarget != null
+        var sheetGlassActive by remember { mutableStateOf(sheetWanted) }
+        if (sheetWanted) sheetGlassActive = true
+        LaunchedEffect(sheetWanted) {
+            if (sheetWanted) return@LaunchedEffect
+            delay(420.milliseconds)
+            sheetGlassActive = false
+        }
         val dropletRects = remember { CardDropletRects() }
         val listState = rememberLazyListState()
         val dropletCorner = with(LocalDensity.current) { 20.dp.toPx() }
@@ -168,9 +174,11 @@ fun WeatherScreen(
         }
         Box(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalCardDropletRects provides dropletRects) {
-            WeatherBackdropHost(backdrop = weatherBackdrop.takeIf { needsShaderPass }) {
+            WeatherBackdropHost(backdrop = weatherBackdrop.takeIf { needsShaderPass || sheetGlassActive }) {
                 BgEffectBackgroundWithPreset(
-                    dynamicBackground = true,
+                    // 天空流光本身就是常驻动效，可见时一直跑；被上层盖住后停掉，
+                    // 否则动画循环会在后台继续每帧请求绘制。转场滑动期间也停，落定后相位接着走
+                    dynamicBackground = LocalPageVisible.current && !LocalContentFrozen.current,
                     presetOverride = flowSpec.config,
                     timeScale = flowSpec.timeScale,
                     isFullSize = true,
@@ -191,7 +199,7 @@ fun WeatherScreen(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .overScrollVertical()
+                                .scrollEdge(listState, scrollBehavior)
                                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                                 .collapsibleTopInset(scrollBehavior)
                                 .then(scrollBehavior?.let { Modifier.nestedScroll(it.nestedScrollConnection) } ?: Modifier),
@@ -275,12 +283,7 @@ fun WeatherScreen(
                             }
                         }
 
-                        // 面板压在最上层（含遮罩），必须在 LazyColumn 之后组合
-                        snapshot?.let { snap ->
-                            WeatherSheetHost(target = sheetTarget, snapshot = snap) { sheetTarget = null }
-                        }
-
-                        // 落雨雨丝：叠在卡片与面板之上，随后的 shader 会把它一起折射
+                        // 落雨雨丝：叠在卡片之上，随后的 shader 会把它一起折射
                         if (flowSpec.kind == WeatherFlowKind.Rain ||
                             flowSpec.kind == WeatherFlowKind.Thunder
                         ) {
@@ -306,6 +309,16 @@ fun WeatherScreen(
                 )
             }
             }
+            // 面板放在采样子树之外：weatherBackdrop 录的是 WeatherBackdropHost 的内容，
+            // 面板若留在其中会被自己采进去形成空采样。这里它在最上层，玻璃采到的是背景+卡片。
+            snapshot?.let { snap ->
+                WeatherSheetHost(
+                    target = sheetTarget,
+                    snapshot = snap,
+                    onDismiss = { sheetTarget = null },
+                    liquidGlassBackdrop = weatherBackdrop,
+                )
+            }
         }
     }
 }
@@ -315,7 +328,7 @@ fun WeatherScreen(
 private val CARD_H_PADDING = 18.dp
 
 /**
- * 页面录制壳：只有雨/雪/雷暴需要整页采样时才挂 `layerBackdrop`。
+ * 页面录制壳：雨/雪/雷暴的 shader pass，或底部面板显示（含退场）时才挂 `layerBackdrop`。
  *
  * Box 始终存在（只切换 modifier），这样天气现象变化时列表状态不会被重置。
  */
@@ -324,9 +337,17 @@ private fun WeatherBackdropHost(
     backdrop: LayerBackdrop?,
     content: @Composable () -> Unit,
 ) {
+    // 层内是常驻逐帧的天气动效（流光背景 + 雨丝/柔光），可见时每帧都在改采样像素，
+    // 只能逐帧录制；被上层盖住后这层不再绘制，录制也随之停下。
+    // 转场期间雨丝仍在动，这里不能跟着冻结，否则玻璃会一直采到冻结那一刻的旧像素
+    val pageVisible = LocalPageVisible.current
     Box(
         modifier = if (backdrop != null) {
-            Modifier.fillMaxSize().layerBackdrop(backdrop, recordKey = null)
+            Modifier.fillMaxSize().layerBackdrop(
+                backdrop,
+                recordKey = true,
+                mustRecord = { pageVisible },
+            )
         } else {
             Modifier.fillMaxSize()
         },
@@ -428,8 +449,7 @@ internal fun SectionCard(
             if (bleed) {
                 content()
             } else {
-                // ⚠ 必须是 Column：Box 会把标题下的兄弟节点全部叠在同一个原点（短时降水两行字重叠、
-                // 空气质量整块糊在一起，都是这个坑）。通栏那条只能是单个节点（LazyRow）。
+                // 用 Column：Box 会把标题下兄弟节点叠在同一原点造成重叠；通栏那条须是单个节点。
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = CARD_H_PADDING)) {
                     content()
                 }
@@ -537,7 +557,7 @@ private fun HeroCard(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.padding(bottom = 14.dp)) {
                         Text(
-                            text = now.text,
+                            text = weatherTextDisplay(now.text),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Medium,
                             color = NexioTheme.colorScheme.onSurface,
@@ -602,9 +622,7 @@ private fun weatherSky(text: String): Pair<Color, Color> = when {
 /**
  * 最终天光色。
  *
- * ⚠ **深浅两套**：同一套饱和色在深色卡片上正好"发光"，在白色卡片上却会变成一块灰渍
- * （明度不够，跟背景糊在一起）。浅色主题把色相往白里抬 40%~46% 提高明度，再靠更大的
- * alpha 保住"看得见"；深色主题保持原色、用小 alpha。
+ * 深浅两套配色：浅色卡片需提亮色相并加大 alpha，深色卡片用原色小 alpha，否则饱和色在白底上糊成灰渍。
  */
 private fun heroSky(snapshot: WeatherSnapshot, dark: Boolean): Pair<Color, Color> {
     val (top, bottom) = weatherSky(snapshot.now.text)
@@ -924,7 +942,7 @@ private fun AlertLevelChip(alert: WeatherAlert, tone: Color) {
             .background(tone.copy(alpha = 0.16f), ContinuousCapsule())
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
-        Text(text = label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tone, maxLines = 1)
+        Text(text = alertLevelLabel(label), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tone, maxLines = 1)
     }
 }
 
@@ -1112,8 +1130,7 @@ private fun HourlyStrip(points: List<HourPoint>) {
             val real = points.indices.map { i ->
                 Offset(cellW * (i + 0.5f), labelH + yOf(i).toPx())
             }
-            // 注意：buildList 的接收者是 MutableList，里面的 `size` 是列表长度 ——
-            // 画布宽度必须先取出来，不然 `size.width` 会被解析成 Int.width 直接编不过
+            // buildList 接收者是 MutableList，`size` 是列表长度；画布宽度须先取出，否则 `size.width` 解析为 Int.width 编不过。
             val canvasW = size.width
             // 虚拟点的 y 用「镜像外推」(2*y0 - y1)，不是照抄端点 y ——
             // 照抄会让切线在边上回钩，画出来是"边缘突然下坠"。
@@ -1343,7 +1360,7 @@ private fun DailyRow(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = day.dayText.ifBlank { day.nightText },
+            text = weatherTextDisplay(day.dayText.ifBlank { day.nightText }),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset(x = w * DAY_TEXT_START)
@@ -1403,12 +1420,7 @@ private fun DailyRow(
 
 /**
  * 绝对温度色阶：冷 → 天蓝，回暖 → 青，温和 → 黄，热 → 橙。
- *
- * 两个关键决定：
- * 1. **按绝对温度取色，不是按"这周最低到最高"排位**。后者看着五彩，但 30℃ 的一周里
- *    30℃ 会被涂成天蓝 —— 颜色说的是排名不是温度，那就只是装饰。
- * 2. **中间过青、黄两档，而不是蓝直接混橙**。sRGB 里蓝橙中点是灰粉色，一列灰条像坏了；
- *    走青→黄能保住饱和度，也符合温度色阶的惯例。
+ * 按绝对温度取色而非周内排位；中间经青、黄两档而非蓝直接混橙（sRGB 蓝橙中点发灰）。
  */
 private val TEMP_STOPS = listOf(
     -10.0 to Color(0xFF4E9BE0),

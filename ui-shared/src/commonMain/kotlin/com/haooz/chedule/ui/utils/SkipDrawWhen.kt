@@ -1,5 +1,6 @@
 package com.haooz.chedule.ui.utils
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DrawModifierNode
@@ -7,14 +8,26 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 
 /**
- * 暂停这一层的绘制，但**保留它的组合与状态**。
+ * 本页是否正在绘制（没被上层页面盖住）。页内自持的逐帧动画据此暂停：
+ * [skipDrawWhen] 只挡绘制，动画循环仍会每帧请求绘制，被盖住时白白跑满帧率。
+ */
+val LocalPageVisible = compositionLocalOf { true }
+
+/**
+ * 转场滑动期间本页内容被冻结：页内自持的动效（流光背景、着色器时钟、滚动的采样录制）
+ * 应停在当前帧，等进度落定再继续。
  *
- * ## 覆盖范围
+ * 多 Activity 转场之所以稳，是因为两侧 Activity 在动画期间都不再逐帧重绘，系统只搬快照；
+ * 单 Activity 里两层都活着，若不冻结，新旧两套动效会和滑动抢同一帧的预算。
+ * 消费方需自行保证暂停/恢复相位连续（[com.haooz.nexioui.background.BgEffectBackgroundWithPreset] 的
+ * `dynamicBackground` 与 `layerBackdrop` 的 `mustRecord` 都是这样）。
+ */
+val LocalContentFrozen = compositionLocalOf { false }
+
+/**
+ * 暂停这一层的绘制但保留组合与状态：只挡 draw，布局与重组不受影响，静止时因此无开销。
  *
- * 只挡 draw。**布局与重组不受影响** —— 二者本来是惰性的，没有 invalidate 就不会重跑，
- * 静止时本就没有开销；真正持续烧机的只有绘制。
- *
- * @param paused 在 draw 阶段求值，可安全读取快照状态（变化会自动触发失效重画）。
+ * @param paused 在 draw 阶段求值，可安全读取快照状态（变化自动触发失效重画）。
  */
 fun Modifier.skipDrawWhen(paused: () -> Boolean): Modifier = this then SkipDrawElement(paused)
 

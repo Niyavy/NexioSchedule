@@ -11,26 +11,29 @@ import com.haooz.softglass.glass.GlassTone
 import com.haooz.softglass.glass.SoftGlassStyle
 import com.haooz.softglass.glass.ThemeFill
 import com.haooz.softglass.GlassMaterialLevel
-import com.haooz.softglass.liquidClear
 import com.haooz.softglass.surfaceAlpha
 import com.haooz.softglass.tuning
 import com.haooz.softglass.platform.isRenderEffectSupported
+import com.haooz.softglass.platform.isSoftGlassShaderAvailable
+import com.haooz.nexioui.material.NexioMaterial
+import com.haooz.nexioui.material.NexioMaterialLevel
 
 /**
- * 应用材质质量档（柔光玻璃 / 液态玻璃 / 清透磨砂 / 无材质），玻璃模糊、折射、边光都读它；默认柔光玻璃。
- * 顶栏「真·渐进模糊」是独立开关 [trueProgressiveBlur]，不占用档位。
+ * 应用材质质量档（柔光 / 液态 / 清透磨砂 / 无材质），玻璃模糊、折射、边光都读它；默认柔光。
  *
- * 液态玻璃与柔光共用几何 / 边光 / 底色，折射换成液态位移场、调色换成清透口径
- * （见 `SoftGlassStyle.liquidClear`）；模糊压低一档（小控件 4dp、面板与对话框 8dp），
- * 见 [GlassMaterialLevel.LIQUID]。
+ * 顶栏「渐进模糊样式」是独立开关 [trueProgressiveBlur]：默认样式（true）走 AGSL 逐像素渐变，
+ * COUI 样式（false）走两遍可变半径高斯。液态档共用几何与边光，折射换位移场、调色走 liquidClear，
+ * 模糊降一档（见 [GlassMaterialLevel.LIQUID]）。
  *
- * 统一限制：RenderEffect 不可用（Android API < 31）的设备锁死无材质档（见 [normalize]），
- * 模糊相关的按能力降级分支不在这里出现——能力不足时档位本身就是无材质。
+ * 玻璃由「模糊」与「着色」两段能力组成：RenderEffect 负责模糊，softglass 运行时 shader 负责
+ * 着色 / 折射。缺任一段都会让玻璃只画模糊不画底色（透明），因此 [normalize] 在
+ * `isGlassCapable()` 为 false 时一律锁无材质档，[isNoneTier] / [glassEffectsEnabled]
+ * 及所有调用方都拿到一致的降级结果。
  */
 object AppMaterialSettings {
 
     const val KEY_APP_MATERIAL = "app_material"
-    /** 顶栏「真·渐进模糊」开关的持久化键（默认开启）。 */
+    /** 顶栏「渐进模糊样式」的持久化键（默认样式 true / COUI 样式 false）；键名沿用旧名，兼容已存数据。 */
     const val KEY_TRUE_PROGRESSIVE_BLUR = "true_progressive_blur"
     private const val PREFS_NAME = "app_preferences"
 
@@ -49,6 +52,21 @@ object AppMaterialSettings {
         else -> GlassMaterialLevel.FROSTED
     }
 
+    /** 当前档位对应的 softglass 材质档，供主题一次下发。 */
+    fun glassLevel(): GlassMaterialLevel = materialLevel()
+
+    /**
+     * 本机是否具备玻璃渲染能力：模糊（RenderEffect，Android API ≥ 31）与
+     * 着色 / 折射（softglass 运行时 shader，Android API ≥ 33）缺一不可。
+     *
+     * 只有模糊没有着色时玻璃会被画成「只有模糊、没有底色」的透明块，
+     * 所以能力不足一律按无材质处理，而不是部分降级。
+     */
+    fun isGlassCapable(): Boolean = isRenderEffectSupported() && isSoftGlassShaderAvailable()
+
+    /** 档位是否可切换：平台未锁定且本机具备玻璃渲染能力。 */
+    fun isMaterialSelectable(): Boolean = lockedLevel == null && isGlassCapable()
+
     // Pair.first 是持久化数据键（BEST/LIQUID/BALANCED/...），Pair.second 是展示名；按当前语言取值，不缓存
     val entries: List<Pair<String, String>>
         get() = listOf(
@@ -60,12 +78,26 @@ object AppMaterialSettings {
 
     /** 当前档位；组合期可读，写入走 [apply]。 */
     var level: String by mutableStateOf(BEST)
+        private set
 
     /**
-     * 顶栏「真·渐进模糊」开关（默认开启）。
-     * 开 → AGSL 逐像素半径渐变的真渐进；关 → 等值 blur + alpha 淡出的轻量假渐进。
-     * 无材质档走渐变遮罩，此开关对它无效（设置页会置灰）。
-     * 组合期可读：Theme 下发 `progressiveBlurUseFake()` 时读它，切开关要当场重算。
+     * 把已归一化的档位同步给 nexioui 的门面（按钮 / 底栏 / 弹窗等库内控件读它）。
+     * 存盘 / 载入 / 平台锁定都从这里走，保证库内控件在首帧前拿到同一档位。
+     */
+    private fun syncGlassConsumers() {
+        NexioMaterial.level = when (materialLevel()) {
+            GlassMaterialLevel.SOFT -> NexioMaterialLevel.Soft
+            GlassMaterialLevel.LIQUID -> NexioMaterialLevel.Liquid
+            GlassMaterialLevel.FROSTED -> NexioMaterialLevel.Frosted
+            GlassMaterialLevel.NONE -> NexioMaterialLevel.None
+        }
+    }
+
+    /**
+     * 顶栏「渐进模糊样式」（默认样式为 true）：true = 默认样式（AGSL 逐像素渐变），
+     * false = COUI 样式（COUI 两遍可变半径高斯）。
+     *
+     * 无材质档无效（设置页置灰）；Theme 下发 `progressiveBlurUseFake()` 时读取。
      */
     var trueProgressiveBlur: Boolean by mutableStateOf(true)
         private set
@@ -80,13 +112,11 @@ object AppMaterialSettings {
     fun lockTo(level: String) {
         lockedLevel = level
         this.level = level
+        syncGlassConsumers()
     }
 
     fun labelOf(level: String): String =
         entries.firstOrNull { it.first == level }?.second ?: MiscStr.materialBest()
-
-    /** 按钮 / 低栏背景板折射：柔光玻璃与液态玻璃档保留，其余档关闭。 */
-    fun chromeLensEnabled(): Boolean = level == BEST || level == LIQUID
 
     /** 是否柔光玻璃档（折射 + 低模糊那一档）。 */
     fun isBestTier(): Boolean = level == BEST
@@ -95,31 +125,21 @@ object AppMaterialSettings {
     fun isLiquidTier(): Boolean = level == LIQUID
 
     /**
-     * 悬浮控件（顶栏按钮、胶囊这类）的玻璃样式：基准样式套上基调与填充，再按材质档位
-     * 决定折射、调色与高光 —— 磨砂档没有折射，方向光也关掉（纯磨砂面）；
-     * 柔光 / 液态档两者都留，液态档再把折射换成位移场、调色换成 [liquidClear]。
+     * 悬浮控件的玻璃样式：直接复用 nexioui 的唯一实现，避免两套档位规则漂移。
      *
-     * 控件的材质就这一处定义，调用方只传「用哪个基调 / 哪个填充」。
+     * 磨砂档无折射且关方向光；柔光/液态两者都留，液态把折射换位移场、调色走清透口径。
      */
     fun chromeGlassStyle(
         base: SoftGlassStyle,
         isDark: Boolean,
         fill: GlassFill = ThemeFill,
         tone: GlassTone = BrightTone,
-    ): SoftGlassStyle {
-        val resolved = base.copy(fill = fill, tone = tone).filled(isDark)
-        // liquidClear 必须排在 filled 之后：基调会把调色字段写回柔光档的值
-        val glass = if (isLiquidTier()) {
-            resolved.copy(liquidRefraction = true).liquidClear()
-        } else {
-            resolved
-        }
-        return if (isBestTier() || isLiquidTier()) {
-            glass
-        } else {
-            glass.copy(refractionScale = 0f, edgeHighlight = false)
-        }
-    }
+    ): SoftGlassStyle = NexioMaterial.chromeGlassStyle(
+        base = base,
+        isDark = isDark,
+        fill = fill,
+        tone = tone,
+    )
 
     /** 是否无材质档：玻璃模糊 / 折射 / vibrancy 全关，渐进模糊降级为渐变遮罩。 */
     fun isNoneTier(): Boolean = level == NONE
@@ -130,12 +150,6 @@ object AppMaterialSettings {
     /** 玻璃件采样模糊半径（dp），档位口径由 :softglass 提供。 */
     fun glassBlurDp(): Float = materialLevel().tuning().blurDp
 
-    /** 弹出面板展开态采样模糊半径（dp）。 */
-    fun glassPanelBlurDp(): Float = materialLevel().tuning().panelBlurDp
-
-    /** 对话框 / 贴底弹窗玻璃的采样模糊半径（dp）。 */
-    fun glassDialogBlurDp(): Float = materialLevel().tuning().dialogBlurDp
-
     /** 玻璃底色 alpha，无材质档改实色。 */
     fun glassSurfaceAlpha(milledAlpha: Float, isLight: Boolean): Float =
         materialLevel().surfaceAlpha(milledAlpha, isLight)
@@ -143,55 +157,50 @@ object AppMaterialSettings {
     /** 无材质档玻璃面实色化：半透明底色换成不透明（[baseAlpha] 其余档原样返回）。 */
     fun solidSurfaceAlpha(baseAlpha: Float): Float = if (level == NONE) 1f else baseAlpha
 
-    /**
-     * 课卡表面白膜：液态档再降一档，让折射位移透出来。
-     *
-     * 白膜盖在玻璃之上，是「雾感」最直接的来源；液态档靠位移场立通透，
-     * 白膜不降下来就又把位移压平了。
-     */
+    /** 课卡表面白膜：液态档再降一档以透出折射位移（白膜会压平位移场）。 */
     fun cardSurfaceAlpha(base: Float): Float =
         if (isLiquidTier()) (base - LIQUID_CARD_SURFACE_ALPHA_DROP).coerceAtLeast(0f) else base
 
-    /** 柔光玻璃档的底色 alpha 降幅，[glassSurfaceAlpha] 与 :miuix 下发都用它。 */
-    fun glassSurfaceAlphaDrop(isLight: Boolean): Float {
-        val tuning = materialLevel().tuning()
-        return if (isLight) tuning.surfaceAlphaDropLight else tuning.surfaceAlphaDropDark
-    }
-
-    /**
-     * 顶栏是否走「假渐进模糊」（等值 blur + alpha 淡出，不跑 AGSL 多重采样）。
-     * 由「真·渐进模糊」开关决定，与材质档位无关；无材质档另有渐变遮罩优先。
-     */
+    /** 顶栏是否走 COUI 样式（两遍可变半径高斯）；默认样式为 AGSL 真渐进。与材质档无关，无材质档另有遮罩优先。 */
     fun progressiveBlurUseFake(): Boolean = !trueProgressiveBlur
-
-
 
     fun apply(level: String) {
         this.level = normalize(level)
-    }
-
-    /** 切换「真·渐进模糊」：全局状态立即更新，Theme 的 CompositionLocal 随重组下发。 */
-    fun applyTrueProgressiveBlur(enabled: Boolean) {
-        trueProgressiveBlur = enabled
+        syncGlassConsumers()
     }
 
     /**
-     * 启动时从偏好载入到全局状态，走 [AppStorage] 按名字取（Android 仍是同一个
-     * `app_preferences` 文件，存量数据不受影响）。旧「性能优先」档值由 [normalize] 回落到柔光玻璃。
+     * 切换「渐进模糊样式」：全局状态立即更新，Theme 的 CompositionLocal 随重组下发。
+     *
+     * [defaultStyle] 为 true 是默认样式（AGSL 逐像素渐变），false 是 COUI 样式。
+     */
+    fun applyProgressiveBlurStyle(defaultStyle: Boolean) {
+        trueProgressiveBlur = defaultStyle
+    }
+
+    private var loaded = false
+
+    /**
+     * 启动时从偏好载入全局状态，走 [AppStorage] 按名字取；重复调用无副作用。
+     *
+     * 已下线的档值由 [normalize] 回落到柔光玻璃。
      */
     fun load() {
+        if (loaded) return
+        loaded = true
         val store = AppStorage.store(PREFS_NAME)
         level = normalize(store.getString(KEY_APP_MATERIAL, BEST))
         trueProgressiveBlur = store.getBoolean(KEY_TRUE_PROGRESSIVE_BLUR, true)
+        syncGlassConsumers()
     }
 
-    /** 旧值 / 非法值（含已下线的 "performance"）落到柔光玻璃档；模糊能力不可用（Android API < 31）一律锁进无材质档。 */
+    /** 旧值 / 非法值（含已下线的 "performance"）落到柔光玻璃档；玻璃能力不完整一律锁进无材质档。 */
     private fun normalize(level: String): String {
         lockedLevel?.let { return it }
         val resolved = when (level) {
             BEST, LIQUID, BALANCED, NONE -> level
             else -> BEST
         }
-        return if (resolved != NONE && !isRenderEffectSupported()) NONE else resolved
+        return if (resolved != NONE && !isGlassCapable()) NONE else resolved
     }
 }

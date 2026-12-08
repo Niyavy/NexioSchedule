@@ -16,7 +16,7 @@ import com.haooz.chedule.data.storage.AppStorage
 import com.haooz.chedule.i18n.L
 import kotlin.concurrent.Volatile
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
@@ -31,23 +31,11 @@ import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
 
 /**
- * Course reminder scheduling for iOS: pre-class notices and tomorrow's summary.
- *
- * Split of duties — Swift (`NativeCourseNotifier`) owns anything touching
- * `UserNotifications` or `ActivityKit`, because Kotlin/Native's ObjC bindings do not
- * export the `UNCalendarNotificationTrigger` factory methods, and ActivityKit is a
- * pure-Swift framework cinterop cannot reach. This side only does platform-neutral
- * work: read settings, resolve target days, cap the pending list. Same injection
- * pattern as `IosToast` / `IosNativeCapture`.
- *
- * Gaps vs Android (see docs/KMP_IOS_MIGRATION_PLAN.md §7):
- *  - no `setAlarmClock` equivalent, so pre-class notices may fire late
- *  - the in-class island can only start on a notification tap or in the foreground
- *  - DND control is forbidden to third parties
- *  - 64 pending notices is a hard cap, hence the rolling window
- *
- * Schedule resolution is NOT here: ask [DayScheduleResolver], shared with Android's
- * reminder code, so both platforms cannot drift apart.
+ * iOS 课程提醒调度：课前通知与次日汇总。职责划分：Swift（`NativeCourseNotifier`）包揽 `UserNotifications`/`ActivityKit`
+ * （Kotlin/Native 未导出 `UNCalendarNotificationTrigger` 工厂方法，ActivityKit 纯 Swift cinterop 不可达），
+ * 本侧只做平台无关的设置读取、目标日解析、待发列表封顶；注入模式同 `IosToast`/`IosNativeCapture`。
+ * 与 Android 差异（docs/KMP_IOS_MIGRATION_PLAN.md §7）：无 `setAlarmClock` 等价物（课前通知可能迟到）、灵动岛仅点击/前台启动、
+ * DND 禁第三方控制、64 条待发上限故用滚动窗口。日程解析不在此，走 [DayScheduleResolver] 与 Android 共享以避免分叉。
  */
 object IosCourseNotifier {
 
@@ -205,9 +193,7 @@ object IosCourseNotifier {
             // Read current switches after the asynchronous permission response: the
             // user may have disabled reminders while the prompt was open.
             if (granted) {
-                // ⚠ writeAll 是「逐日 DayScheduleResolver + 排序」纯计算，实测占主线程 ~250ms
-                //（sample 最大单项）；它挂在切课表的 reloadCourses() 上，压主线程会卡死那一帧。
-                // 无需主线程：仅最后 nativeWrite 碰 UNUserNotificationCenter（增删线程安全）。
+                // writeAll 是「逐日 DayScheduleResolver + 排序」纯计算，无需主线程；仅最后 nativeWrite 碰 UNUserNotificationCenter（增删线程安全）。
                 val work = {
                     writeAll(repo, repo.getPreClassReminder(), repo.getNextDayReminder())
                 }
@@ -301,12 +287,12 @@ object IosCourseNotifier {
                 id = "$ID_PREFIX_PRE_CLASS.$date.$index",
                 fireEpochMillis = fireAt,
                 title = if (leadMinutes > 0) {
-                    L("%s · %d分钟后上课", "%s · Class in %d min")(course.name, leadMinutes)
+                    L("%s · %d分钟后上课", "%s · Class in %d min", "%s · %d分鐘後上課", "%s · %d分鐘後上課", "%s · あと%d分で授業開始")(course.name, leadMinutes)
                 } else {
-                    L("%s · 即将上课", "%s · Starting soon")(course.name)
+                    L("%s · 即将上课", "%s · Starting soon", "%s · 即將上課", "%s · 即將上課", "%s · まもなく授業開始")(course.name)
                 },
                 body = buildString {
-                    val separator = L("｜", " · ")()
+                    val separator = L("｜", " · ", "｜", "｜", "｜")()
                     val section = sectionText(course)
                     if (section.isNotEmpty()) append(section)
                     if (course.classroom.isNotEmpty()) {
@@ -370,7 +356,7 @@ object IosCourseNotifier {
         return Notice(
             id = "$ID_PREFIX_NEXT_DAY.$tomorrow",
             fireEpochMillis = fireAt,
-            title = L("明日课程（%d 节）", "Tomorrow's Classes (%d)")(resolution.courses.size),
+            title = L("明日课程（%d 节）", "Tomorrow's Classes (%d)", "明日課程（%d 節）", "明日課程（%d 節）", "明日の授業（%d 時限）")(resolution.courses.size),
             body = lines.joinToString("\n"),
             userInfo = mapOf(KEY_ACTION to ACTION_OPEN_APP),
         )
@@ -457,9 +443,9 @@ object IosCourseNotifier {
 
     private fun sectionText(course: Course): String =
         if (course.startSection == course.endSection) {
-            L("第%d节", "Period %d")(course.startSection)
+            L("第%d节", "Period %d", "第%d節", "第%d節", "第%d時限")(course.startSection)
         } else {
-            L("第%d-%d节", "Periods %d-%d")(course.startSection, course.endSection)
+            L("第%d-%d节", "Periods %d-%d", "第%d-%d節", "第%d-%d節", "第%d-%d時限")(course.startSection, course.endSection)
         }
 
     private const val TAG = "IosCourseNotifier"
@@ -567,9 +553,9 @@ object IosCourseLiveActivity {
         val now = Clock.System.now().toEpochMilliseconds()
         startFromCourse(
             courseId = "test_live_course",
-            courseName = L("大学英语Ⅱ", "College English II")(),
-            classroom = L("博A201", "Bo A201")(),
-            section = L("第3-4节", "Periods 3-4")(),
+            courseName = L("大学英语Ⅱ", "College English II", "大學英語Ⅱ", "大學英語Ⅱ", "大学英語Ⅱ")(),
+            classroom = L("博A201", "Bo A201", "博A201", "博A201", "博 A201")(),
+            section = L("第3-4节", "Periods 3-4", "第3-4節", "第3-4節", "第3〜4時限")(),
             startEpochMillis = now + 30_000L,
             endEpochMillis = now + 30_000L,
         )

@@ -47,7 +47,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -107,13 +106,14 @@ import com.haooz.nexioui.topappbar.CollapsibleTopAppBar
 import com.haooz.nexioui.progressiveblurtopbar.ProgressiveBlurTopBar
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.topappbar.rememberSharedScrollBehavior
+import com.haooz.nexioui.topappbar.topBarContentTopPadding
 import com.haooz.nexioui.topbarmaterial.rememberTopBarMaterialState
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.softglass.shape.continuousSurface
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 private fun parseTimeRange(timeStr: String): Pair<Pair<Int, Int>, Pair<Int, Int>> {
     return try {
@@ -160,7 +160,7 @@ private fun formatTimeRangeForDisplay(timeStr: String): String = timeStr.replace
 /** 特殊时段块列表项的摘要文本：时段 + 已排的星期 */
 private fun specialBlockSummary(block: SpecialBlock): String {
     // 纯展示文案，时间区间也用 en dash，与项目其它区间（如「第1–3节」）一致。
-    // ⚠️ 别改 block.startTime/endTime 本身：那是 "HH:mm" 单值，拼接与解析都另有约定。
+    // block.startTime/endTime 是 "HH:mm" 单值，拼接与解析另有约定。
     val base = "${block.startTime}–${block.endTime}"
     val items = block.safeItems
     if (items.isEmpty()) return base
@@ -311,7 +311,6 @@ fun TimeConfigEditScreen(
     var overlapMessage by remember { mutableStateOf("") }
 
     // ===================== Morph Animation =====================
-    val density = LocalDensity.current
     val morph = rememberMorphTransition(
         cardLeft = cardLeft,
         cardTop = cardTop,
@@ -624,7 +623,65 @@ fun TimeConfigEditScreen(
                             )
                         }
                     },
-                ) { paddingValues ->
+                ) {
+                    // 滚动与顶栏折叠逐帧改采样像素：绘制期按帧差补录，静止即停。
+                    val listState = rememberLazyListState()
+                    // 表单值、展开态、弹窗按压高亮与特殊时段块都会改页内文字/几何，进指纹，改动补录一帧。
+                    val recordKey = remember(
+                        timeConfig, routineName,
+                        morningSections, afternoonSections, eveningSections,
+                        quickExpanded, classDuration, shortBreak, longBreakEnabled,
+                        longBreakMorning, longBreakAfternoon, longBreakEvening,
+                        longBreakMorningSection, longBreakAfternoonSection, longBreakEveningSection,
+                        morningStartHour, morningStartMinute,
+                        afternoonStartHour, afternoonStartMinute,
+                        eveningStartHour, eveningStartMinute,
+                        morningTimes, afternoonTimes, eveningTimes,
+                        sectionNames, specialBlocks,
+                        routineEffectiveMonth, routineEffectiveDay,
+                        showRoutineDateDialog, showQuickItemDialog, quickEditType,
+                        showTimeDialog, editingPeriod, editingSection,
+                        showSpecialDialog, editingSpecialIndex,
+                        isDark,
+                    ) {
+                        listOf(
+                            timeConfig, routineName,
+                            morningSections, afternoonSections, eveningSections,
+                            quickExpanded, classDuration, shortBreak, longBreakEnabled,
+                            longBreakMorning, longBreakAfternoon, longBreakEvening,
+                            longBreakMorningSection, longBreakAfternoonSection, longBreakEveningSection,
+                            morningStartHour, morningStartMinute,
+                            afternoonStartHour, afternoonStartMinute,
+                            eveningStartHour, eveningStartMinute,
+                            morningTimes, afternoonTimes, eveningTimes,
+                            sectionNames, specialBlocks,
+                            routineEffectiveMonth, routineEffectiveDay,
+                            showRoutineDateDialog, showQuickItemDialog, quickEditType,
+                            showTimeDialog, editingPeriod, editingSection,
+                            showSpecialDialog, editingSpecialIndex,
+                            isDark,
+                        )
+                    }
+                    val mustRecord: () -> Boolean = remember(listState, scrollBehavior) {
+                        var lastIndex = -1
+                        var lastOffset = -1
+                        var lastHeightOffset = Float.NaN
+                        var lastContentOffset = Float.NaN
+                        {
+                            val index = listState.firstVisibleItemIndex
+                            val offset = listState.firstVisibleItemScrollOffset
+                            val heightOffset = scrollBehavior.state.heightOffset
+                            val contentOffset = scrollBehavior.edge.scrolledPx
+                            val moved = index != lastIndex || offset != lastOffset ||
+                                heightOffset != lastHeightOffset || contentOffset != lastContentOffset
+                            lastIndex = index
+                            lastOffset = offset
+                            lastHeightOffset = heightOffset
+                            lastContentOffset = contentOffset
+                            // 越界回弹未必改位移值，靠滚动中的标记补录
+                            moved || listState.isScrollInProgress
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -634,12 +691,13 @@ fun TimeConfigEditScreen(
                                     !com.haooz.chedule.ui.utils.AppMaterialSettings.isNoneTier()
                                 ) {
                                     Modifier.liquidGlassLayerBackdrop(
-                                        liquidGlassBackdrop
+                                        liquidGlassBackdrop,
+                                        recordKey = recordKey,
+                                        mustRecord = mustRecord,
                                     )
                                 } else Modifier
                             )
                     ) {
-                        val listState = rememberLazyListState()
                         LaunchedEffect(listState) {
                             snapshotFlow { listState.firstVisibleItemScrollOffset }
                                 .collect { offset ->
@@ -656,21 +714,19 @@ fun TimeConfigEditScreen(
                                 contentColor = NexioTheme.colorScheme.onSurface
                             )
                         ) {
-                            val topBarHeightDp = with(density) {
-                                scrollBehavior.currentHeightPx.toDp()
-                            }
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize()
                                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                                    .overScrollVertical()
+                                    .scrollEdge(listState, scrollBehavior)
                                     .scrollEndHaptic(
                                         hapticFeedbackType = HapticFeedbackType.TextHandleMove
                                     )
                                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                                 contentPadding = PaddingValues(
                                     start = tabletHorizontalPadding,
-                                    top = paddingValues.calculateTopPadding() + topBarHeightDp - 82.dp,
+                                    // 顶栏在本页 Scaffold 里，按「状态栏 + 顶栏高」算，不用 paddingValues
+                                    top = topBarContentTopPadding(scrollBehavior),
                                     end = tabletHorizontalPadding,
                                     bottom = 120.dp
                                 ),

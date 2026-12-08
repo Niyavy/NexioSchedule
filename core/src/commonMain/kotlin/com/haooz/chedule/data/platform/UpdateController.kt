@@ -1,12 +1,6 @@
 package com.haooz.chedule.data.platform
 
-/**
- * 应用更新控制器。Android 实现是 `AndroidUpdateController`，桌面/iOS 用 [NoopUpdateController]；
- * 本地安装包用绝对路径字符串表示（commonMain 没有 `java.io.File`）。
- *
- * ⚠ [checkForUpdate] / [hasValidApk] / [resolveApkUrl] 是阻塞 IO，调用方需用 `withContext(ioDispatcher)`
- * 包住；[downloadApk] 是 suspend，实现内部自行切调度器。
- */
+/** 应用更新控制器；[checkForUpdate] 等为阻塞 IO，调用方须用 withContext(ioDispatcher) 包裹。 */
 interface UpdateController {
     /** 当前安装的版本号；取不到时为 `"未知"`。 */
     val currentVersion: String
@@ -64,6 +58,21 @@ interface UpdateController {
         onInstallingChanged: (Boolean) -> Unit,
         onFinished: (() -> Unit)? = null,
     )
+
+    // ---- 应用商店更新（与上面的 Release APK 链路并存，均为默认实现，非 Android 端无需覆写） ----
+
+    /** 当前平台是否支持「跳转应用商店更新」。仅 Android 端为 true。 */
+    val canOpenAppStore: Boolean get() = false
+
+    /**
+     * 按当前机型调起对应应用商店的详情页，触发自动/手动更新。
+     *
+     * 实现按品牌选择 market 协议（vivo/小米/OPPO/荣耀/华为/魅族/三星/通用），
+     * 无法调起时回退浏览器打开包名页面。调用方须在主线程调用（内部 startActivity）。
+     *
+     * @return 是否已成功发出调起（商店或浏览器）；false 表示彻底失败
+     */
+    fun openAppStore(): Boolean = false
 }
 
 /** 一次检查到的 Release 元数据。 */

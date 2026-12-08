@@ -12,7 +12,7 @@ import com.haooz.chedule.i18n.ChromeStr
 /**
  * 供深处的 Composable（如 `SettingsScreen`）发起路由跳转，**不经过 Activity 引用**。
  *
- * 在 `MainActivity.setContent` 的最外层 provide。⚠ 只在主线程（组合）里用，不加锁。
+ * 在 `MainActivity.setContent` 的最外层 provide，只在主线程（组合）里用，不加锁。
  */
 val LocalAppRouter = staticCompositionLocalOf<AppRouter> {
     error(ChromeStr.routerNotProvided())
@@ -24,14 +24,12 @@ enum class NavDirection { Push, Pop }
 /**
  * 子页叠加路由器：主界面（`CourseScheduleApp`）永远保持组合、不参与路由 save/restore，子页以叠加层压在其上；栈内子页整栈常驻，出栈才销毁组合（saveable 状态由 `SaveableStateHolder` 托管，见 [AppNavHost]）。静止时底层页暂停绘制，等价 Activity back stack。
  *
- * ⚠ 主界面不能塞进 `AnimatedContent` + `SaveableStateHolder`：`rememberSaveable` 救得回，`remember { mutableStateOf }` 救不回，`CourseScheduleApp` 里大量此类状态会丢（切设置再回来 pager 位置变了）。
+ * 主界面不塞进 `AnimatedContent` + `SaveableStateHolder`：`remember { mutableStateOf }` 状态救不回，会丢（如 pager 位置）。
  *
  * 用 [rememberAppRouter] 创建，`rememberSaveable` 保存当前栈，配置变更/进程被杀后都能回到原页面。只在主线程（组合）改。
  */
 @Stable
 class AppRouter {
-
-    private val stack = mutableStateListOf<AppRoute>()
 
     /** An optional platform owner can consume selected routes without changing this stack. */
     internal var nativeRouteHandler: ((AppRoute) -> Boolean)? = null
@@ -40,12 +38,12 @@ class AppRouter {
     internal var nativeBackHandler: (() -> Boolean)? = null
 
     /** 是否有子页叠加在主界面之上。false 时返回键交给 Android 宿主自己处理。 */
-    val hasOverlay: Boolean get() = stack.isNotEmpty()
+    val hasOverlay: Boolean get() = routes.isNotEmpty()
 
     /** 当前叠加的路由；没有子页时为 null（此时主界面直接可见）。 */
-    val current: AppRoute? get() = stack.lastOrNull()
+    val current: AppRoute? get() = routes.lastOrNull()
 
-    val depth: Int get() = stack.size
+    val depth: Int get() = routes.size
 
     var lastDirection: NavDirection = NavDirection.Push
         private set
@@ -57,23 +55,21 @@ class AppRouter {
     var lastPopped: AppRoute? = null
         private set
 
-    /** 栈顶下面那一层；不足两层时为 null（此时下层是主界面，不在路由里）。 */
-    val underTop: AppRoute? get() = if (stack.size >= 2) stack[stack.size - 2] else null
-
     /**
      * 当前路由栈的**只读视图**（下标 0 = 最深的子页，末位 = 栈顶）。
      *
      * 供 [AppNavHost] 整栈常驻渲染。直接改这个 list 是不允许的 —— 走 [navigate] / [popBack]。
      */
-    val routes: List<AppRoute> get() = stack
+    val routes: List<AppRoute>
+        field = mutableStateListOf<AppRoute>()
 
     /**
      * 入栈。只挡「已在栈顶」：A → B → A 合法，非栈顶同名路由照样入栈，故 [layerKeys] 的裸 id/`#2`/`#3` 去重仍需保留。
      */
     fun navigate(route: AppRoute) {
         if (nativeRouteHandler?.invoke(route) == true) return
-        if (stack.lastOrNull() == route) return
-        stack.add(route)
+        if (routes.lastOrNull() == route) return
+        routes.add(route)
         lastDirection = NavDirection.Push
     }
 
@@ -83,20 +79,16 @@ class AppRouter {
      */
     fun popBack(): Boolean {
         if (nativeBackHandler?.invoke() == true) return true
-        if (stack.isEmpty()) return false
-        lastPopped = stack.removeAt(stack.lastIndex)
+        if (routes.isEmpty()) return false
+        lastPopped = routes.removeAt(routes.lastIndex)
         lastDirection = NavDirection.Pop
         return true
     }
 
-    internal fun stackIds(): List<String> = stack.map { it.id }
+    internal fun stackIds(): List<String> = routes.map { it.id }
 }
 
-/**
- * 创建并记住一个空的叠加路由器。
- *
- * ⚠ 栈**从空开始**：主界面不是路由，是常驻底座。
- */
+/** 创建并记住一个空的叠加路由器；栈从空开始，主界面是常驻底座、不是路由。 */
 @Composable
 fun rememberAppRouter(): AppRouter {
     return rememberSaveable(saver = appRouterSaver) { AppRouter() }
