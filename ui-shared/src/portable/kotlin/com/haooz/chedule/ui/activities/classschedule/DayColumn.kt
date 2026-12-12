@@ -1011,8 +1011,104 @@ internal fun courseSlotKey(course: Course, sectionTimes: Map<Int, String>): Stri
 
 private data class CustomTimeLayout(val topDp: Float, val heightDp: Float)
 
+/** 当天某一节的起止（分钟）与全局节次号。 */
+private data class SectionSlot(val start: Int, val end: Int, val index: Int)
 
-/** 自定义时间课在列内的纵向区间（dp）：`topDp to heightDp` */
+/**
+ * 把当天的作息排成时间顺序。
+ *
+ * 节次号顺序不保证等于时间顺序（有人把第 1 节设得比第 2 节晚），而下面的插值依赖
+ * first / last 是时间轴的两端，所以统一按开始时间排序。
+ */
+private fun sectionSlotsOf(totalSections: Int, sectionTimes: Map<Int, String>): List<SectionSlot> =
+    buildList {
+        for (section in 1..totalSections) {
+            val parts = sectionTimes[section]?.split("-").orEmpty()
+            if (parts.size != 2) continue
+            val start = parseClockMinutes(parts[0])
+            val end = parseClockMinutes(parts[1])
+            if (start >= 0 && end >= 0) add(SectionSlot(start, end, section))
+        }
+    }.sortedBy { it.start }
+
+/**
+ * 分钟 → 列内 y（dp），刻度是「折叠了课间」的节次轴。
+ *
+ * 规则：
+ * 1. 节内线性插值；
+ * 2. 节边界时刻（`minutes == 节的结束`）严格返回这一节的底边 —— 也就是网格线所在；
+ * 3. 课间内的时刻一律吸附到上一节底边。几何里短课间不占高度，节末与下一节开始
+ *    本来就落在同一条线上，这样映射才单调；以前这里是「按下一节密度往回推」，
+ *    把课间时间借到上一节内部，结果 16:40 这种整点边界被画进节次格子里，
+ *    卡片既不贴线、跨课间的课还被拉高。
+ * 4. 首节之前 / 末节之后按相邻节的每分钟密度外推（08:00 的课不该被压掉 20 分钟）。
+ */
+private fun timeToYSnapped(
+    minutes: Int,
+    slots: List<SectionSlot>,
+    sectionTopDp: Map<Int, Float>,
+    cardHeightPerSection: Float,
+    columnBottomDp: Float,
+): Float {
+    if (slots.isEmpty()) return 0f
+
+    fun topOf(slot: SectionSlot): Float = sectionTopDp[slot.index] ?: 0f
+    fun densityOf(slot: SectionSlot): Float =
+        cardHeightPerSection / (slot.end - slot.start).coerceAtLeast(1)
+
+    val first = slots.first()
+    val last = slots.last()
+    if (minutes <= first.start) {
+        return topOf(first) + densityOf(first) * (minutes - first.start)
+    }
+    if (minutes >= last.end) {
+        return topOf(last) + cardHeightPerSection + densityOf(last) * (minutes - last.end)
+    }
+    for (i in slots.indices) {
+        val slot = slots[i]
+        if (minutes < slot.start) continue
+        if (minutes == slot.end) return topOf(slot) + cardHeightPerSection
+        if (minutes < slot.end) {
+            return topOf(slot) + densityOf(slot) * (minutes - slot.start)
+        }
+        val next = slots.getOrNull(i + 1) ?: return topOf(slot) + cardHeightPerSection
+        if (minutes < next.start) {
+            // 课间（含午/晚休分界带覆盖的时间跨度）：折叠到上一节底边
+            return topOf(slot) + cardHeightPerSection
+        }
+    }
+    return columnBottomDp
+}
+
+/**
+ * [fromMinute, toMinute] 跨过的「不占时间的纵向空隙」总高度。
+ *
+ * 几何里上午/下午、下午/晚上之间由 dividerGap 撑开一条分界带，但它不对应任何时间。
+ * 若卡片正好从分界带之前画到之后，`y` 相减会把这条带的高度算进去 —— 一张 40 分钟
+ * 的课会凭空高出 24dp，并且底边压到分界带里，看起来「比同列常规卡大」。这里按跨过的
+ * 条数把高度扣回来。
+ */
+private fun crossedBandHeightDp(
+    fromMinute: Int,
+    toMinute: Int,
+    slots: List<SectionSlot>,
+    sectionTopDp: Map<Int, Float>,
+    cardHeightPerSection: Float,
+): Float {
+    if (toMinute <= fromMinute) return 0f
+    var sum = 0f
+    for (i in 0 until slots.lastIndex) {
+        val a = slots[i]
+        val b = slots[i + 1]
+        val band = ((sectionTopDp[b.index] ?: 0f) - ((sectionTopDp[a.index] ?: 0f) + cardHeightPerSection))
+            .coerceAtLeast(0f)
+        if (band <= 0.5f) continue
+        if (fromMinute <= a.end && toMinute >= b.start) sum += band
+    }
+    return sum
+}
+
+/** 自定义时间课在列内的纵向区间（dp）：`topDp to heightDp`。 */
 internal fun customTimeVerticalSpanDp(
     startMinute: Int,
     endMinute: Int,
@@ -1023,48 +1119,25 @@ internal fun customTimeVerticalSpanDp(
     columnBottomDp: Float,
 ): Pair<Float, Float>? {
     if (startMinute < 0 || endMinute < 0 || startMinute == endMinute) return null
-    data class SectionInfo(val start: Int, val end: Int, val index: Int)
+    val slots = sectionSlotsOf(totalSections, sectionTimes)
+    if (slots.isEmpty()) return null
 
-    val sections = buildList {
-        for (section in 1..totalSections) {
-            val parts = sectionTimes[section]?.split("-").orEmpty()
-            if (parts.size != 2) continue
-            val sectionStart = parseClockMinutes(parts[0])
-            val sectionEnd = parseClockMinutes(parts[1])
-            if (sectionStart >= 0 && sectionEnd >= 0) {
-                add(SectionInfo(sectionStart, sectionEnd, section))
-            }
-        }
-    }
-    if (sections.isEmpty()) return null
-
-    fun timeToY(minutes: Int): Float {
-        for (info in sections) {
-            if (minutes <= info.end) {
-                val fraction = if (info.end > info.start) {
-                    ((minutes - info.start).toFloat() / (info.end - info.start)).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                return (sectionTopDp[info.index] ?: 0f) + cardHeightPerSection * fraction
-            }
-        }
-        return columnBottomDp
-    }
-
-    fun timeToYClamped(minutes: Int): Float {
-        if (minutes <= sections.first().start) return 0f
-        return timeToY(minutes).coerceIn(0f, columnBottomDp)
-    }
-
-    val top = timeToYClamped(startMinute)
-    // 跨午夜（结束早于开始，或落点越过 24 点）：当天没有「次日」格，画到列底
-    val bottom = if (endMinute < startMinute || endMinute >= 24 * 60) {
+    val crossesMidnight = endMinute < startMinute || endMinute >= 24 * 60
+    val top = timeToYSnapped(startMinute, slots, sectionTopDp, cardHeightPerSection, columnBottomDp)
+        .coerceIn(0f, columnBottomDp)
+    val bottom = if (crossesMidnight) {
         columnBottomDp
     } else {
-        timeToYClamped(endMinute)
+        timeToYSnapped(endMinute, slots, sectionTopDp, cardHeightPerSection, columnBottomDp)
+            .coerceIn(0f, columnBottomDp)
     }
-    return top to (bottom - top).coerceAtLeast(0f)
+    val height = if (crossesMidnight) {
+        (bottom - top).coerceAtLeast(0f)
+    } else {
+        (bottom - top - crossedBandHeightDp(startMinute, endMinute, slots, sectionTopDp, cardHeightPerSection))
+            .coerceAtLeast(0f)
+    }
+    return top to height
 }
 
 /**
@@ -1076,14 +1149,12 @@ internal fun customTimeVerticalSpanDp(
 private const val MIN_WEEK_CUSTOM_CARD_HEIGHT_DP = 40f
 
 /**
- * 自定义时间课按真实时长定位。
+ * 周视图里自定义时间卡的落位。
  *
- * 纵向刻度是节次轴：节内按分钟线性插值，节间空档按相邻两节的边界过渡，
- * 首节之前 / 末节之后按相邻节的每分钟密度外推。外推不能省：08:00 这种早于首节
- * （08:20）的课，若把起点压到首节顶部，高度会凭空少掉 20 分钟，卡片只剩半节高。
- *
- * 高度必须先按未钳制的起止差算、再把整张卡平移回列内；顺序反了就是「先裁再量」，
- * 越界的时长被永久吃掉。
+ * 纵向刻度是折叠课间的节次轴：40 分钟的课正好等于一节高，起止时刻落在网格线上；
+ * 早于首节 / 晚于末节的课按相邻节密度外推（顶部/底部留白由 [SpecialGridLayout.withInsets]
+ * 让出空间）。高度先按未钳制的起止差算、扣掉跨过的分界带，再把整张卡平移回列内 ——
+ * 顺序反了就是「先裁再量」，越界的时长被永久吃掉。
  */
 private fun computeCustomTimeLayout(
     customStart: String?,
@@ -1101,81 +1172,28 @@ private fun computeCustomTimeLayout(
 
     val totalSections = morningSections + afternoonSections + eveningSections
     val columnBottom = grid.totalHeight
-    data class SectionInfo(val start: Int, val end: Int, val index: Int)
+    val slots = sectionSlotsOf(totalSections, sectionTimes)
+    if (slots.isEmpty()) return null
 
-    val sections = buildList {
-        for (section in 1..totalSections) {
-            val parts = sectionTimes[section]?.split("-").orEmpty()
-            if (parts.size != 2) continue
-            val sectionStart = parseClockMinutes(parts[0])
-            val sectionEnd = parseClockMinutes(parts[1])
-            if (sectionStart >= 0 && sectionEnd >= 0) {
-                add(SectionInfo(sectionStart, sectionEnd, section))
-            }
-        }
-    // 按真实开始时间排序：节次号顺序不保证等于时间顺序（有人把第 1 节设得比第 2 节晚），
-    // 而下面的插值依赖 first / last 是时间轴的两端。
-    }.sortedBy { it.start }
-    if (sections.isEmpty()) return null
-
-    fun topOf(info: SectionInfo): Float = grid.sectionTop[info.index] ?: 0f
-
-    /** 该节的每分钟 dp；节长为 0 的脏数据按 1 分钟兜底，避免除零。 */
-    fun densityOf(info: SectionInfo): Float =
-        cardHeightPerSection / (info.end - info.start).coerceAtLeast(1)
-
-    /** 分钟 → 列内 y，不钳制。轴两端外推、空档线性过渡，同一时刻只有一个连续值。 */
-    fun timeToY(minutes: Int): Float {
-        val first = sections.first()
-        val last = sections.last()
-        if (minutes <= first.start) {
-            return topOf(first) + densityOf(first) * (minutes - first.start).toFloat()
-        }
-        if (minutes >= last.end) {
-            return topOf(last) + cardHeightPerSection +
-                densityOf(last) * (minutes - last.end).toFloat()
-        }
-        for (i in sections.indices) {
-            val info = sections[i]
-            // 左闭右开：minutes 正好等于本节结束时不该算「在本节内」，
-            // 否则 16:40（第 7 节结束）会被判成第 7 节末尾，而不是它后面的课间。
-            if (minutes in info.start until info.end) {
-                return topOf(info) + densityOf(info) * (minutes - info.start).toFloat()
-            }
-            val next = sections.getOrNull(i + 1) ?: continue
-            if (minutes >= info.end && minutes < next.start) {
-                val gap = next.start - info.end
-                // 短课间的判据不写死分钟数：各校课间 5 / 10 / 15 / 20 分钟都有，
-                // 用「不超过相邻两节里较长的那一节」当分界，作息一换仍然成立；
-                // 午休那种 100+ 分钟的空档自然落到长空档分支。
-                val shortBreakLimit = maxOf(
-                    info.end - info.start,
-                    next.end - next.start,
-                ).coerceAtLeast(1)
-                if (gap <= shortBreakLimit) {
-                    // 短课间：几何里节次是紧挨着排的，课间没有高度。按下一节的密度
-                    // 从下一节顶部往回推，让课间借用上一节末尾的空间 —— 不这么做的话
-                    // 16:40 和 16:50 落在同一个 y 上，跨课间的课起点被吸附到节次边界、
-                    // 高度也少掉整段课间，看着就是「没突破格子」。
-                    return topOf(next) - (next.start - minutes) * densityOf(next)
-                }
-                // 长空档（午休 / 晚休）：几何里由 dividerGap 代表，线性过渡即可
-                val fromY = topOf(info) + cardHeightPerSection
-                val toY = topOf(next)
-                return fromY + (toY - fromY) * ((minutes - info.end).toFloat() / gap)
-            }
-        }
-        return columnBottom
+    // 跨午夜的课在当天没有「次日」格：从开始一直画到列底
+    val crossesMidnight = end < start || end >= 24 * 60
+    val naturalTop = timeToYSnapped(start, slots, grid.sectionTop, cardHeightPerSection, columnBottom)
+    val naturalBottom = if (crossesMidnight) {
+        columnBottom
+    } else {
+        timeToYSnapped(end, slots, grid.sectionTop, cardHeightPerSection, columnBottom)
     }
-
-    // 跨午夜的课在当天没有「次日」格：从开始一直画到当天最后一节
-    val naturalTop = timeToY(start)
-    val naturalBottom = if (end < start) columnBottom else timeToY(end)
 
     // 保底取「40dp」与「一整节」里小的那个：卡高被调到 34dp 时，
     // 自定义卡不该比同列普通卡还高。
     val minCardHeight = minOf(MIN_WEEK_CUSTOM_CARD_HEIGHT_DP, cardHeightPerSection)
-    var height = (naturalBottom - naturalTop).coerceAtLeast(minCardHeight)
+    var height = if (crossesMidnight) {
+        naturalBottom - naturalTop
+    } else {
+        naturalBottom - naturalTop -
+            crossedBandHeightDp(start, end, slots, grid.sectionTop, cardHeightPerSection)
+    }
+    if (height < minCardHeight) height = minCardHeight
     if (height > columnBottom) height = columnBottom
     // 平移回列内：先保证不探出列底，再保证不探出列顶
     var top = naturalTop
