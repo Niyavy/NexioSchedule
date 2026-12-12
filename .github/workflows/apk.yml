@@ -69,16 +69,37 @@ jobs:
       - name: Assemble debug APK
         run: ./gradlew :androidApp:assembleDebug --stacktrace 2>&1 | tee assemble.log
 
+      # release 版走 R8（isMinifyEnabled + isShrinkResources），体积/性能与发版一致。
+      # 签名材质按 build.gradle.kts 的 keyMaterial() 约定走环境变量；CI 每次现场生成一把
+      # 一次性钥匙 —— 只用于自测安装，不代表发版签名。
+      - name: Assemble signed release APK
+        env:
+          RELEASE_STORE_FILE: ci-release.jks
+          RELEASE_STORE_PASSWORD: nexio-ci
+          RELEASE_KEY_ALIAS: nexio
+          RELEASE_KEY_PASSWORD: nexio-ci
+        run: |
+          keytool -genkeypair -v -keystore ci-release.jks -alias nexio \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass nexio-ci -keypass nexio-ci \
+            -dname "CN=Nexio CI, O=Nexio, C=CN"
+          ./gradlew :androidApp:assembleRelease --stacktrace 2>&1 | tee release.log
+
       - name: Digest failure
         if: failure()
         run: |
-          [ -f assemble.log ] || exit 0
-          tail -n 40 assemble.log | cut -c1-400 | sed 's/^/::error::/' || true
+          for f in assemble.log release.log; do
+            [ -f "$f" ] || continue
+            echo "===== $f ====="
+            tail -n 40 "$f" | cut -c1-400 | sed 's/^/::error::/' || true
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: nexio-debug-apk
-          path: androidApp/build/outputs/apk/debug/*.apk
+          name: nexio-apks
+          path: |
+            androidApp/build/outputs/apk/debug/*.apk
+            androidApp/build/outputs/apk/release/*.apk
           if-no-files-found: warn
           retention-days: 30
