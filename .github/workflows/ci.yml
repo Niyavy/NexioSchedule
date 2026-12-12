@@ -62,6 +62,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # 上游 NexioUI 0.1.8 在 JitPack 上没有可用制品（详见脚本内注释），
+      # 用源码复合构建 + SoftGlass 补丁兜底，否则下面所有 java 任务都会解析失败。
+      - name: Prepare SoftGlass (patched) + NexioUI 0.1.8 source
+        run: bash .github/scripts/prepare-compose-libs.sh
+
       # :androidApp:preBuild 依赖 buildRustJniLibs（cargo-ndk 编 libnexio_native.so），
       # 缺 cargo 会在 preBuild 直接抛 GradleException —— Rust 算子落地后 CI 一直红在这里。
       # runner 镜像自带 NDK（ANDROID_NDK_HOME 已设），缺的只是 Rust target 与 cargo-ndk。

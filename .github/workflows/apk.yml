@@ -2,14 +2,10 @@ name: Build APK
 
 # 出包全走 Action，本地不需要 Android SDK。
 #
-# 为什么要在这里现编译 SoftGlass / NexioUI 源码：
-#   上游 NexioUI 0.1.8 没有可用的 JitPack 制品 —— 它自己的版本目录把 softglass 钉在 0.1.6，
-#   代码里却调了 Modifier.layerBackdrop(backdrop, alwaysRecord = true)，而 0.1.6/0.1.7
-#   都没有 alwaysRecord 这个参数，JitPack 构建直接失败、坐标 404；
-#   同时 NexioSchedule 自己在 6 处也直接写着 alwaysRecord = true。
-#   所以这里把两份源码拉到仓库的兄弟目录（settings.gradle.kts 里的 includeLocalBuild
-#   会自动切成复合构建），并给 SoftGlass 补上 alwaysRecord（等价 mustRecord = { true }），
-#   这样 nexioui 0.1.8 与主工程都能编过。
+# 依赖兜底逻辑见 .github/scripts/prepare-compose-libs.sh：
+# 上游 NexioUI 0.1.8 在 JitPack 上没有可用制品（它自己把 softglass 钉在 0.1.6，
+# 代码却用了 0.1.7 之后才有的 Modifier.layerBackdrop(alwaysRecord = true)），
+# 脚本会拉源码走复合构建并给 SoftGlass 补上该参数。
 
 on:
   push:
@@ -68,46 +64,7 @@ jobs:
           echo "NDK: ${ANDROID_NDK_HOME:-未设置}"
 
       - name: Prepare SoftGlass (patched) + NexioUI 0.1.8 source
-        run: |
-          set -euo pipefail
-          PARENT="$(dirname "$GITHUB_WORKSPACE")"
-          rm -rf "$PARENT/softglass" "$PARENT/nexioui"
-          git clone --depth 1 --branch 0.1.7 https://github.com/HaoZai000/SoftGlass.git "$PARENT/softglass"
-          git clone --depth 1 --branch 0.1.8 https://github.com/HaoZai000/NexioUI.git "$PARENT/nexioui"
-
-          # 两份仓库的 wrapper 指向腾讯镜像，境外 runner 拉不动：换官方地址并放宽超时。
-          for f in "$PARENT/softglass/gradle/wrapper/gradle-wrapper.properties" \
-                   "$PARENT/nexioui/gradle/wrapper/gradle-wrapper.properties"; do
-            sed -i -e 's#https://mirrors.cloud.tencent.com/gradle/#https://services.gradle.org/distributions/#' \
-                   -e 's#networkTimeout=10000#networkTimeout=60000#' "$f"
-          done
-
-          # NexioUI 0.1.8 自己把 softglass 钉在 0.1.6（代码其实要 0.1.7 的 API），口径对齐。
-          sed -i 's/^softglass = "0.1.6"/softglass = "0.1.7"/' "$PARENT/nexioui/gradle/libs.versions.toml"
-          grep -nE '^(kotlin|softglass|composeMultiplatform|agp) =' "$PARENT/nexioui/gradle/libs.versions.toml"
-
-          # SoftGlass 0.1.7 的 layerBackdrop 没有 alwaysRecord：补一个等价参数。
-          python3 - "$PARENT/softglass/src/commonMain/kotlin/com/haooz/softglass/backdrop/backdrops/LayerBackdropModifier.kt" <<'PY'
-          import pathlib, sys
-          p = pathlib.Path(sys.argv[1])
-          s = p.read_text(encoding="utf-8")
-          old = """    recordScale: Float = backdrop.recordScale,
-          ): Modifier = this then LayerBackdropElement(backdrop, recordKey, mustRecord, recordScale)"""
-          new = """    recordScale: Float = backdrop.recordScale,
-              // alwaysRecord：每帧强制录制，等价于 mustRecord = { true }。
-              // NexioUI 0.1.8 与 NexioCourse 都按这个签名调用。
-              alwaysRecord: Boolean = false,
-          ): Modifier = this then LayerBackdropElement(
-              backdrop,
-              recordKey,
-              if (alwaysRecord) ({ true }) else mustRecord,
-              recordScale,
-          )"""
-          if "alwaysRecord" not in s:
-              assert old in s, "LayerBackdropModifier.kt 结构与预期不符，补丁需人工确认"
-              p.write_text(s.replace(old, new, 1), encoding="utf-8")
-          print("alwaysRecord 补丁:", "已就位")
-          PY
+        run: bash .github/scripts/prepare-compose-libs.sh
 
       - name: Assemble debug APK
         run: ./gradlew :androidApp:assembleDebug --stacktrace 2>&1 | tee assemble.log
